@@ -864,8 +864,8 @@ private fun SegmentDialogContent(
                         onValueChange = onWeightChange,
                         label = "重量 (吨)",
                         keyboardType = KeyboardType.Decimal,
-                        // 比货物窄：吨位最多四位整数，用不了那么宽
-                        modifier = Modifier.weight(0.72f)
+                        // 和上下两行一样各占一半：三行竖着看，分隔线都在同一条竖线上
+                        modifier = Modifier.weight(1f)
                     )
                 }
 
