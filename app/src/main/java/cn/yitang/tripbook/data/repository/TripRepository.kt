@@ -22,18 +22,20 @@ import javax.inject.Singleton
  * 3. 金额用 cents 的 Long 传，不用文本、不用 Money——跨层只用最原始的类型。
  */
 
-/** 一段运输的草稿（v5 起没有货主、没有「空驶」标记） */
+/** 一段运输的草稿（v5 起没有货主、没有「空驶」标记；v11 加了吨位） */
 data class SegmentDraft(
     val fromPlace: String = "",
     val toPlace: String = "",
     val cargoName: String = "",
+    /** 这一车拉了多少吨，0 = 没填 */
+    val weightTon: Double = 0.0,
     val freightCents: Long = 0L,
     val infoFeeCents: Long = 0L
 ) {
     /** 判断用户是不是真的填了内容，挡掉「点了保存但什么都没写」的空段 */
     val hasContent: Boolean
         get() = fromPlace.isNotBlank() || toPlace.isNotBlank() ||
-            cargoName.isNotBlank() || freightCents > 0L
+            cargoName.isNotBlank() || weightTon > 0.0 || freightCents > 0L
 }
 
 /** 一笔支出的草稿 */
@@ -129,6 +131,7 @@ class TripRepository @Inject constructor(
                         fromPlace = draft.fromPlace.trim(),
                         toPlace = draft.toPlace.trim(),
                         cargoName = draft.cargoName.trim(),
+                        weightTon = draft.weightTon,
                         freightCents = draft.freightCents,
                         infoFeeCents = draft.infoFeeCents
                     )
@@ -140,6 +143,7 @@ class TripRepository @Inject constructor(
                         fromPlace = draft.fromPlace.trim(),
                         toPlace = draft.toPlace.trim(),
                         cargoName = draft.cargoName.trim(),
+                        weightTon = draft.weightTon,
                         freightCents = draft.freightCents,
                         infoFeeCents = draft.infoFeeCents
                     )

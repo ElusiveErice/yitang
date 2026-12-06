@@ -703,3 +703,18 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
         db.execSQL("ALTER TABLE `trips` ADD COLUMN `confirmed` INTEGER NOT NULL DEFAULT 1")
     }
 }
+
+/**
+ * 数据库 v6 → v7 迁移：`trip_segments` 加一列 `weightTon`（这一车拉了多少吨）。
+ *
+ * 和 5→6 同一套路：加列不需要搬表，一条 ALTER 就够。
+ * 老分段按 0 处理 —— 0 在界面上表示「没填」，不会显示成「0 吨」，
+ * 也不会被当成真的拉了 0 吨去参与任何统计。
+ *
+ * REAL 是 SQLite 的浮点类型，对应 Kotlin 的 Double。
+ */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `trip_segments` ADD COLUMN `weightTon` REAL NOT NULL DEFAULT 0")
+    }
+}

@@ -1,5 +1,6 @@
 package cn.yitang.tripbook.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -14,6 +15,13 @@ import cn.yitang.tripbook.core.Money
  * 空驶就是「这段没运费」，运费留空即可，不需要额外勾一个开关。
  * 多一个布尔字段，就多一次点击、多一处可能填反的地方，
  * 而它对算账没有任何影响（空驶的运费本来就是 0）。
+ *
+ * 【v11：加了重量 weightTon】
+ * 记的是这一车拉了多少吨（32.5 这种一位小数），空车/空驶就是 0。
+ * 它不参与毛利计算，但对司机有用：能看出这一趟装了多少吨、
+ * 以后要算「吨公里」或者回头跟货主核量都靠它。
+ * @ColumnInfo(defaultValue = "0") 是给 Room 的迁移校验用的：
+ * 数据库里这一列的默认值是 0，实体这边必须声明一致，否则启动时会报 schema 不匹配。
  */
 @Entity(
     tableName = "trip_segments",
@@ -38,6 +46,9 @@ data class TripSegment(
     val fromPlace: String = "",
     val toPlace: String = "",
     val cargoName: String = "",
+    /** 这一车拉了多少吨，0 = 没填。见 core/Weight.kt */
+    @ColumnInfo(defaultValue = "0")
+    val weightTon: Double = 0.0,
     /** 运费（分）。没拉到货、放空回来，这里就是 0 */
     val freightCents: Long = 0L,
     /** 信息费/介绍费（分），从运费里扣 */

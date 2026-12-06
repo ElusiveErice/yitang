@@ -1,6 +1,7 @@
 package cn.yitang.tripbook.ui.trip
 
 import cn.yitang.tripbook.core.cnShort
+import cn.yitang.tripbook.core.weightLabel
 import cn.yitang.tripbook.data.local.entity.TripStatus
 import cn.yitang.tripbook.data.local.model.TripWithDetails
 import cn.yitang.tripbook.domain.ProfitCalculator
@@ -72,7 +73,11 @@ fun TripWithDetails.toListItem(): TripListItem {
         TripSegmentLine(
             from = segment.fromPlace.ifBlank { "—" },
             to = segment.toPlace.ifBlank { "—" },
-            cargo = segment.cargoName,
+            // 「棉花 · 32.5 吨」，没填重量就只显示货物名（v11）
+            cargo = listOfNotNull(
+                segment.cargoName.takeIf { it.isNotBlank() },
+                weightLabel(segment.weightTon).takeIf { it.isNotBlank() }
+            ).joinToString(" · "),
             freightText = if (segment.freightCents > 0L) {
                 cn.yitang.tripbook.core.Money(segment.freightCents).plain()
             } else {

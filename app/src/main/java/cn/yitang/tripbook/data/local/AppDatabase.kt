@@ -29,7 +29,7 @@ import cn.yitang.tripbook.data.local.entity.TripSegment
         Receivable::class,
         Payment::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -47,6 +47,13 @@ abstract class AppDatabase : RoomDatabase() {
          * 严禁 fallbackToDestructiveMigration —— 一旦用上，用户升级一次账全没了。
          */
         val MIGRATIONS: Array<Migration> =
-            arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            arrayOf(
+                MIGRATION_1_2,
+                MIGRATION_2_3,
+                MIGRATION_3_4,
+                MIGRATION_4_5,
+                MIGRATION_5_6,
+                MIGRATION_6_7
+            )
     }
 }

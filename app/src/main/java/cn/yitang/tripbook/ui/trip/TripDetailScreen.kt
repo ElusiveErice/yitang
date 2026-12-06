@@ -70,6 +70,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.yitang.tripbook.core.Money
 import cn.yitang.tripbook.core.cnFull
+import cn.yitang.tripbook.core.weightLabel
 import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.ExpenseCategory
 import cn.yitang.tripbook.data.local.entity.TripSegment
@@ -318,6 +319,7 @@ fun TripDetailScreen(
                 cargoOptions = state.recentCargos,
                 onChange = viewModel::updateSegmentDialog,
                 onFreightChange = viewModel::onSegmentFreightChange,
+                onWeightChange = viewModel::onSegmentWeightChange,
                 onInfoFeeChange = viewModel::onSegmentInfoFeeChange,
                 onOpenCityPicker = viewModel::openCityPicker,
                 onSave = viewModel::saveSegmentDialog,
@@ -561,9 +563,14 @@ private fun SegmentRowView(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (segment.cargoName.isNotBlank()) {
+                // 「棉花 · 32.5 吨」：没填吨位的段落就只显示货物，不留空点
+                val sub = listOfNotNull(
+                    segment.cargoName.takeIf { it.isNotBlank() },
+                    weightLabel(segment.weightTon).takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                if (sub.isNotBlank()) {
                     Text(
-                        text = segment.cargoName,
+                        text = sub,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -811,6 +818,7 @@ private fun SegmentDialogContent(
     cargoOptions: List<String>,
     onChange: ((SegmentDialog) -> SegmentDialog) -> Unit,
     onFreightChange: (String) -> Unit,
+    onWeightChange: (String) -> Unit,
     onInfoFeeChange: (String) -> Unit,
     onOpenCityPicker: (CityTarget) -> Unit,
     onSave: () -> Unit,
@@ -842,12 +850,24 @@ private fun SegmentDialogContent(
                     )
                 }
 
-                CargoField(
-                    value = dialog.cargoName,
-                    // 只露前 5 个：再长就要滚，反而找不到最常用的那个
-                    options = cargoOptions.take(5),
-                    onValueChange = { v -> onChange { it.copy(cargoName = v, error = null) } }
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 货物和重量是同一件事的两个面（拉什么、拉多少），排一行
+                    CargoField(
+                        value = dialog.cargoName,
+                        // 只露前 5 个：再长就要滚，反而找不到最常用的那个
+                        options = cargoOptions.take(5),
+                        onValueChange = { v -> onChange { it.copy(cargoName = v, error = null) } },
+                        modifier = Modifier.weight(1f)
+                    )
+                    DialogField(
+                        value = dialog.weightTonText,
+                        onValueChange = onWeightChange,
+                        label = "重量 (吨)",
+                        keyboardType = KeyboardType.Decimal,
+                        // 比货物窄：吨位最多四位整数，用不了那么宽
+                        modifier = Modifier.weight(0.72f)
+                    )
+                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DialogField(

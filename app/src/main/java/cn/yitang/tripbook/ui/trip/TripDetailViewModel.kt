@@ -4,7 +4,10 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cn.yitang.tripbook.core.Money
+import cn.yitang.tripbook.core.parseWeight
 import cn.yitang.tripbook.core.sanitizeMoneyInput
+import cn.yitang.tripbook.core.sanitizeWeightInput
+import cn.yitang.tripbook.core.weightText
 import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.ExpenseCategory
 import cn.yitang.tripbook.data.local.entity.TripSegment
@@ -42,6 +45,8 @@ data class SegmentDialog(
     val fromPlace: String = "",
     val toPlace: String = "",
     val cargoName: String = "",
+    /** 吨位，输入过程同样保留字符串中间态（"32." 这种） */
+    val weightTonText: String = "",
     val freightText: String = "",
     val infoFeeText: String = "",
     /** 非空时显示在弹窗里，比如「路线、货物、运费至少填一个」 */
@@ -206,6 +211,8 @@ class TripDetailViewModel @Inject constructor(
                         fromPlace = segment.fromPlace,
                         toPlace = segment.toPlace,
                         cargoName = segment.cargoName,
+                        // weightText()：32 吨回填成 "32"，不是 "32.0"
+                        weightTonText = weightText(segment.weightTon),
                         // editText()：整数元回填成 "8000" 而不是 "8000.00"
                         freightText = if (segment.freightCents > 0L) {
                             Money(segment.freightCents).editText()
@@ -231,6 +238,9 @@ class TripDetailViewModel @Inject constructor(
 
     fun onSegmentFreightChange(value: String) =
         updateSegmentDialog { it.copy(freightText = sanitizeMoneyInput(value), error = null) }
+
+    fun onSegmentWeightChange(value: String) =
+        updateSegmentDialog { it.copy(weightTonText = sanitizeWeightInput(value), error = null) }
 
     fun onSegmentInfoFeeChange(value: String) =
         updateSegmentDialog { it.copy(infoFeeText = sanitizeMoneyInput(value), error = null) }
@@ -270,6 +280,7 @@ class TripDetailViewModel @Inject constructor(
             fromPlace = dialog.fromPlace,
             toPlace = dialog.toPlace,
             cargoName = dialog.cargoName,
+            weightTon = parseWeight(dialog.weightTonText) ?: 0.0,
             freightCents = Money.parse(dialog.freightText)?.cents ?: 0L,
             infoFeeCents = Money.parse(dialog.infoFeeText)?.cents ?: 0L
         )
