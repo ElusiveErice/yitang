@@ -23,3 +23,5 @@ Thumbs.db
 # 性能与崩溃堆栈
 *.hprof
 captures/
+hs_err_pid*.log
+replay_pid*.log
