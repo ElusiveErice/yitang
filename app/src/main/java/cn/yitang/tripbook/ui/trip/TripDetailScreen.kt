@@ -1,4 +1,4 @@
-﻿package cn.yitang.tripbook.ui.trip
+package cn.yitang.tripbook.ui.trip
 
 import android.app.DatePickerDialog
 import android.content.Context
@@ -130,7 +130,7 @@ fun TripDetailScreen(
     // 非空表示「正在确认删除这一条」，存 id 而不是布尔值，确认时才知道删哪条
     var askDeleteSegmentId by remember { mutableStateOf<Long?>(null) }
     var askDeleteExpenseId by remember { mutableStateOf<Long?>(null) }
-    // 没点「确定」就要走人时，先问一句
+    // 新建的趟还没点「保存」就要走人时，先问一句
     var askLeave by remember { mutableStateOf(false) }
 
     // 一次性提示：显示完立刻清空，否则同样的错误第二次不会再弹
@@ -145,18 +145,18 @@ fun TripDetailScreen(
     /**
      * 离开这一页的唯一出口。返回箭头、系统返回键、手势返回都走这里。
      *
-     * 四种情况：
-     * 1. 新建 + 一条内容都没有 → 删掉草稿，安静地回去（没有任何东西可丢，不必打扰）
-     * 2. 新建 + 填了东西但没点确定 → 问一句，走了这一趟就没了
-     * 3. 编辑 + 动过东西没点确定 → 问一句（改动已落库，走了不丢）
-     * 4. 编辑 + 什么都没动 → 直接回去，看一眼就走不该被拦
+     * 只有「新建」的那一趟需要拦：
+     * - 一条内容都没有 → 删掉草稿，安静回去（没有东西可丢，不必打扰）
+     * - 填了东西 → 问一句，走了这一趟就没了
+     *
+     * 编辑已有的趟不拦，也不弹窗——每一条改动早就落库了，
+     * 返回就是「看完了」，多弹一次只会碍事。
      */
     val requestExit: () -> Unit = {
         when {
-            state.isNew && state.isEmpty -> viewModel.discardAndExit(onBack)
-            state.isNew -> askLeave = true
-            state.dirty -> askLeave = true
-            else -> onBack()
+            !state.isNew -> onBack()
+            state.isEmpty -> viewModel.discardAndExit(onBack)
+            else -> askLeave = true
         }
     }
 
@@ -173,14 +173,17 @@ fun TripDetailScreen(
                     }
                 },
                 actions = {
-                    // 新建的趟必须点这里才真的进列表；编辑的趟点了就等于「改完了」
-                    TextButton(onClick = { viewModel.confirmAndExit(onBack) }) {
-                        Text(
-                            text = "确定",
-                            color = Blue700,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    // 只有新建的趟才有这个按钮：点了才算真的记下来、才进列表。
+                    // 编辑旧的趟不需要——改哪条存哪条，本来就是实时生效的。
+                    if (state.isNew) {
+                        TextButton(onClick = { viewModel.saveAndExit(onBack) }) {
+                            Text(
+                                text = "保存",
+                                color = Blue700,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -360,19 +363,15 @@ fun TripDetailScreen(
     }
 
     if (askLeave) {
-        val draft = state.isNew
         ConfirmDialog(
-            title = if (draft) "这趟还没点确定" else "还没点确定",
-            text = if (draft) {
-                "离开的话，刚填的分段和支出都会丢掉。"
-            } else {
-                "改动已经存下来了，离开不会丢。"
-            },
-            confirmText = if (draft) "丢掉离开" else "离开",
-            confirmColor = if (draft) Red700 else Blue700,
+            title = "这趟还没保存",
+            text = "离开的话，刚填的分段和支出都会丢掉。",
+            confirmText = "离开",
+            confirmColor = Red700,
+            dismissText = "取消",
             onConfirm = {
                 askLeave = false
-                if (draft) viewModel.discardAndExit(onBack) else onBack()
+                viewModel.discardAndExit(onBack)
             },
             onDismiss = { askLeave = false }
         )
@@ -1155,6 +1154,7 @@ private fun ConfirmDialog(
     text: String,
     confirmText: String = "删除",
     confirmColor: Color = Red700,
+    dismissText: String = "算了",
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1167,7 +1167,7 @@ private fun ConfirmDialog(
             TextButton(onClick = onConfirm) { Text(confirmText, color = confirmColor) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("算了") }
+            TextButton(onClick = onDismiss) { Text(dismissText) }
         }
     )
 }
