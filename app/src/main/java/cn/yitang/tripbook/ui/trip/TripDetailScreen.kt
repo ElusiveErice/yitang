@@ -3,7 +3,6 @@ package cn.yitang.tripbook.ui.trip
 import android.app.DatePickerDialog
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -49,7 +48,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -702,15 +700,20 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
 )
 
 /**
- * 城市选择框：长得像输入框，但点它不弹键盘，而是打开城市选择器。
+ * 城市选择框：长得和输入框完全一样，但点它不弹键盘，而是打开城市选择器。
  *
  * 【为什么不让用户手打】
  * 「芜湖」「芜糊」「Wuhu」都会被打出来，一路记下来全是脏数据，
  * 以后想统计「芜湖跑了多少趟」就统计不出来。
  * 城市从列表里选，永远是规范写法。
  *
- * 没选的时候留空就好——上面的 label 已经说了这里是「从哪装」，
- * 再补一句「点这里选城市」纯属废话。
+ * 【为什么用 OutlinedTextField 而不是自己拼一个 Surface】
+ * 自己拼的时候 label 只能摆在框里面，和运费、信息费、货物那几个框
+ * 那种「label 浮在边框上、填充值在下面」的样式对不上，一排放着像两种控件。
+ * 现在直接借 OutlinedTextField 的浮动 label，四类框视觉上完全统一。
+ *
+ * readOnly + 一层透明罩子：readOnly 挡住键盘，罩子挡住「点到输入框本身」
+ * （不加罩子会聚焦、闪光标，看起来像是能打字，其实打不进去）。
  */
 @Composable
 private fun CityField(
@@ -719,42 +722,29 @@ private fun CityField(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier
-            .height(58.dp)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+    Box(modifier = modifier) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text(label) },
+            shape = RoundedCornerShape(10.dp),
+            colors = fieldColors(),
+            trailingIcon = {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-        }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clickable(onClick = onClick)
+        )
     }
 }
 
