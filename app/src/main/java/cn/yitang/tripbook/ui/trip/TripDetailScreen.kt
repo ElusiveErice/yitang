@@ -73,7 +73,6 @@ import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.ExpenseCategory
 import cn.yitang.tripbook.data.local.entity.TripSegment
 import cn.yitang.tripbook.data.regions.CityNode
-import cn.yitang.tripbook.data.regions.Frequent
 import cn.yitang.tripbook.data.regions.ProvinceNode
 import cn.yitang.tripbook.data.regions.searchRegions
 import cn.yitang.tripbook.ui.theme.Green700
@@ -1014,14 +1013,11 @@ private fun CityPickerDialog(
                         }
 
                         else -> {
-                            // 第一屏三块：最近用过的、常跑地区、全部省份
+                            // 第一屏两块：最近用过的、全部省份（安徽 / 湖南 / 江西排最前）
                             if (recent.isNotEmpty()) {
                                 item(key = "recent") {
                                     ChipBlock(title = "最近", names = recent.take(8), onPick = onPick)
                                 }
-                            }
-                            item(key = "frequent") {
-                                FrequentBlock(onPick = onPick)
                             }
                             item(key = "all-label") {
                                 GroupTitle("全部省份")
@@ -1054,38 +1050,6 @@ private fun ChipBlock(title: String, names: List<String>, onPick: (String) -> Un
                     onClick = { onPick(name) },
                     label = { Text(name) }
                 )
-            }
-        }
-    }
-}
-
-/**
- * 常跑地区：皖南 / 湖南 / 江西，直接摆出来，不用先进省再找。
- *
- * 这三块是写死在 `Frequent` 里的（见那个文件的注释）：
- * 新手机第一次打开也该有得点，不能等用了几趟才「学」出来。
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun FrequentBlock(onPick: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        GroupTitle("常去")
-        Frequent.groups.forEach { group ->
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = group.label,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    group.cities.forEach { city ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { onPick(city) },
-                            label = { Text(city) }
-                        )
-                    }
-                }
             }
         }
     }

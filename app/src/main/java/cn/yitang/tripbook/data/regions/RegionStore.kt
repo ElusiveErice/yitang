@@ -87,11 +87,18 @@ class RegionStore @Inject constructor(
                 name = province,
                 cities = cities.map { (city, counties) -> CityNode(city, counties) }
             )
+        }.sortedBy { province ->
+            // 常跑的三个省提到最前，其余保持文件里的顺序（华北、东北、华东……）
+            val priority = PREFERRED_PROVINCES.indexOf(province.name)
+            if (priority >= 0) priority else PREFERRED_PROVINCES.size
         }
     }
 
     private companion object {
         const val FILE = "regions.txt"
+
+        /** 安徽（家在这）、湖南、江西——老爸常年跑的三个省，排在选择器最前面 */
+        val PREFERRED_PROVINCES = listOf("安徽", "湖南", "江西")
     }
 }
 
