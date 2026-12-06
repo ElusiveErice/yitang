@@ -19,6 +19,13 @@ enum class TripStatus(val label: String) {
  * 「在途 / 已结束」本质上就是「回家日期填了没有」，
  * 存成一列就多了一个可能和事实不一致的地方（比如日期填了、状态还是"在途"）。
  * 现在改成只读的计算属性，数据库里没有这一列，也就不可能出现矛盾。
+ *
+ * 【v10：confirmed —— 「点确定了没」】
+ * 这不是为了状态好看，而是为了解决「点记一趟、什么都没填就退出去，列表里多出一条空记录」。
+ * 以前靠离开页面时删空记录兜底，但那个删除是异步的，
+ * 页面一退 ViewModel 就被清理、协程跟着取消，删除经常跑不完。
+ * 现在新建的趟先以 confirmed = false 落库，列表只查 confirmed = 1：
+ * 没点确定的那趟**根本不会出现在列表里**，就算进程被杀也留不下脏数据。
  */
 @Entity(
     tableName = "trips",
@@ -36,7 +43,9 @@ data class Trip(
     val returnDate: LocalDate? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    /** false = 刚点「记一趟」还没点确定，只存在于详情页，不进列表 */
+    val confirmed: Boolean = true
 ) {
     /**
      * 状态是算出来的，不是存出来的。

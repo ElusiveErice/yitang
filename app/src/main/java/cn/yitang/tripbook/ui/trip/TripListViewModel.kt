@@ -55,13 +55,14 @@ class TripListViewModel @Inject constructor(
         )
 
     /**
-     * 点「记一趟」：先落一条只有今天日期的空记录，拿到 id 再跳详情页。
+     * 点「记一趟」：先落一条只有今天日期的记录，拿到 id 再跳详情页。
      *
      * 为什么不直接跳一个「新建页」：
      * 详情页的日期、分段、支出都是「改完立刻写库」，
      * 没有 tripId 就无处可写。所以先建记录，详情页就是编辑页。
      *
-     * 如果用户跳过去什么都没填就返回，详情页会调 discardIfEmpty 把这条删掉。
+     * 【v10：这条记录是 confirmed = false 的，列表查不到】
+     * 详情页点了右上角「确定」才翻成 1；没点就退出，详情页会把它物理删掉。
      */
     fun createTrip(onCreated: (Long) -> Unit) {
         viewModelScope.launch {

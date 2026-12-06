@@ -685,3 +685,21 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
         db.execSQL("DROP TABLE `_tmp4_segments`")
     }
 }
+
+/**
+ * 数据库 v5 → v6 迁移：`trips` 加一列 `confirmed`。
+ *
+ * confirmed = 0 表示「点了记一趟、还没点确定」，这种趟不进列表。
+ * 老数据全部按 1 处理——它们都是当年已经记下来的正经账，不能凭空消失。
+ *
+ * 【这次为什么不用「备份 → 重建 → 灌回」那套】
+ * 前四次迁移是因为要**删列**，SQLite 在 Android 8.0（API 26）上没有 DROP COLUMN。
+ * 加列不一样，ALTER TABLE ADD COLUMN 从 SQLite 3.2 就有，
+ * 一条语句、不动任何已有数据，比搬五张表安全得多。
+ * DEFAULT 1 让所有老行自动变成「已确认」，不需要额外的 UPDATE。
+ */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `trips` ADD COLUMN `confirmed` INTEGER NOT NULL DEFAULT 1")
+    }
+}

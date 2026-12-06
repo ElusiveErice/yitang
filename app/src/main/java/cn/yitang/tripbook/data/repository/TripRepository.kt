@@ -67,20 +67,43 @@ class TripRepository @Inject constructor(
     fun observeTrip(tripId: Long): Flow<TripWithDetails?> = tripDao.observeTrip(tripId)
 
     /**
-     * 新建一趟：立刻落一条只有出车日期的空记录，返回 id。
+     * 新建一趟：立刻落一条只有出车日期的记录，返回 id。
      *
      * 为什么先插库，而不是「在内存里攒着、第一次保存时再插」？
      * 因为详情页的每个弹窗都是「改完立刻写库」，页面底部没有总保存按钮。
      * 没有已存在的 tripId，分段就无处可挂。
-     * 代价是点完「记一趟」立刻退出会留下空记录——
-     * 这个由 [discardIfEmpty] 在离开页面时兜底清掉。
+     *
+     * 【v10：这条记录先以 confirmed = false 落库】
+     * 它现在还**不是一个真正的趟**，只是详情页的落脚点：
+     * 列表查询带 confirmed = 1，所以它根本不会出现在列表里。
+     * 用户点了右上角「确定」才把 confirmed 翻成 1（见 [confirmTrip]），
+     * 没点就直接走人，就用 [discardTrip] 物理删掉——
+     * 这次删除是**同步等它删完再退出页面**，不会再出现「删一半页面就退了」。
      */
     suspend fun createTrip(departDate: LocalDate = LocalDate.now()): Long {
         val now = System.currentTimeMillis()
         return tripDao.insertTrip(
-            Trip(departDate = departDate, returnDate = null, createdAt = now, updatedAt = now)
+            Trip(
+                departDate = departDate,
+                returnDate = null,
+                createdAt = now,
+                updatedAt = now,
+                confirmed = false
+            )
         )
     }
+
+    /** 点「确定」：这趟正式生效，开始出现在列表里 */
+    suspend fun confirmTrip(tripId: Long) = tripDao.confirmTrip(tripId)
+
+    /**
+     * 丢掉这一趟（物理删除，连同分段、支出、欠款一起）。
+     *
+     * 只用于「新建了但没点确定」：那种趟是详情页的草稿落脚点，
+     * 丢了不损失任何用户已经认可的账。
+     * 已经确认过的趟要走 [softDelete]，账目不能物理删。
+     */
+    suspend fun discardTrip(tripId: Long) = tripDao.deleteTripHard(tripId)
 
     /** 改出发 / 回家日期。填了回家日期，这趟就自动算「已结束」（状态是推导出来的） */
     suspend fun updateDates(tripId: Long, departDate: LocalDate, returnDate: LocalDate?) =
@@ -172,6 +195,11 @@ class TripRepository @Inject constructor(
      * 免得列表里堆一串空记录。
      *
      * 返回 true 表示确实删了。
+     *
+     * 【v10 起基本用不上了】
+     * 空记录已经在 SQL 层被 confirmed = 1 挡在列表外，
+     * 不删也不会显示。这个方法留着给「没填内容就直接返回」那一刻收尾，
+     * 让表里别攒没人用的行。
      */
     suspend fun discardIfEmpty(tripId: Long): Boolean = database.withTransaction {
         if (tripDao.countSegments(tripId) == 0 && tripDao.countExpenses(tripId) == 0) {

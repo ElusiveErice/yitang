@@ -2,6 +2,7 @@
 
 import android.app.DatePickerDialog
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -61,7 +62,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,6 +78,7 @@ import cn.yitang.tripbook.data.local.entity.TripSegment
 import cn.yitang.tripbook.data.regions.CityNode
 import cn.yitang.tripbook.data.regions.ProvinceNode
 import cn.yitang.tripbook.data.regions.searchRegions
+import cn.yitang.tripbook.ui.theme.Blue700
 import cn.yitang.tripbook.ui.theme.Green700
 import cn.yitang.tripbook.ui.theme.Red700
 import java.time.LocalDate
@@ -85,7 +89,7 @@ import java.time.LocalDate
  * ============ 结构 ============
  *
  *   Scaffold
- *   ├── topBar        返回 + 标题
+ *   ├── topBar        返回 + 标题 + 右上角「确定」
  *   ├── snackbarHost  校验提示（「回家日期不能早于出发日期」这类）
  *   └── LazyColumn
  *       ├── 日期卡      出发 / 回家两行，点一下弹系统日历，选完立刻落库
@@ -94,10 +98,18 @@ import java.time.LocalDate
  *       ├── 本趟支出    点一行 → 弹窗改；行尾垃圾桶 → 直接删
  *       └── 删除这一趟
  *
- * ============ 为什么要「即时保存」，没有底部保存按钮 ============
+ * ============ 每一条改动仍然即时落库 ============
  * 用户是司机，通常站在车边、加油站、卸货点，一次只干一件事：
  * 要么改个日期，要么补一段运费，要么记一笔加油。
- * 所以每个动作都是「弹出来 → 填 → 保存」，保存完立即生效。
+ * 所以每个动作都是「弹出来 → 填 → 保存」，保存完立即生效，
+ * 不存在「填了一堆但忘了保存」这种把数据赌在用户记性上的设计。
+ *
+ * ============ 那右上角「确定」是干嘛的 ============
+ * 它管的不是数据落库，而是「这趟算不算数」：
+ * 点「记一趟」建出来的记录先以 confirmed = false 存在，列表里查不到，
+ * 点了确定才翻成 1、才出现在列表里；没点就退出，整趟直接删掉。
+ * 这样列表里永远不会出现一条空卡片——不靠「离开时记得删」这种会跑不完的兜底，
+ * 而是在 SQL 层就挡住（见 TripDao.observeTrips）。
  *
  * ============ 为什么删除放在行上，不在弹窗里 ============
  * 弹窗是「改内容」的地方，删除是「不要这条」的动作。
@@ -118,6 +130,8 @@ fun TripDetailScreen(
     // 非空表示「正在确认删除这一条」，存 id 而不是布尔值，确认时才知道删哪条
     var askDeleteSegmentId by remember { mutableStateOf<Long?>(null) }
     var askDeleteExpenseId by remember { mutableStateOf<Long?>(null) }
+    // 没点「确定」就要走人时，先问一句
+    var askLeave by remember { mutableStateOf(false) }
 
     // 一次性提示：显示完立刻清空，否则同样的错误第二次不会再弹
     LaunchedEffect(state.message) {
@@ -128,19 +142,45 @@ fun TripDetailScreen(
         }
     }
 
+    /**
+     * 离开这一页的唯一出口。返回箭头、系统返回键、手势返回都走这里。
+     *
+     * 四种情况：
+     * 1. 新建 + 一条内容都没有 → 删掉草稿，安静地回去（没有任何东西可丢，不必打扰）
+     * 2. 新建 + 填了东西但没点确定 → 问一句，走了这一趟就没了
+     * 3. 编辑 + 动过东西没点确定 → 问一句（改动已落库，走了不丢）
+     * 4. 编辑 + 什么都没动 → 直接回去，看一眼就走不该被拦
+     */
+    val requestExit: () -> Unit = {
+        when {
+            state.isNew && state.isEmpty -> viewModel.discardAndExit(onBack)
+            state.isNew -> askLeave = true
+            state.dirty -> askLeave = true
+            else -> onBack()
+        }
+    }
+
+    // 系统返回键 / 手势返回：不拦的话这里会绕过清理，空记录就是这么漏出来的
+    BackHandler { requestExit() }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("这一趟") },
                 navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            // 一点都没填就退出的话，把这条空记录一起清掉
-                            viewModel.discardIfEmpty()
-                            onBack()
-                        }
-                    ) {
+                    IconButton(onClick = requestExit) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    // 新建的趟必须点这里才真的进列表；编辑的趟点了就等于「改完了」
+                    TextButton(onClick = { viewModel.confirmAndExit(onBack) }) {
+                        Text(
+                            text = "确定",
+                            color = Blue700,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -316,6 +356,25 @@ fun TripDetailScreen(
                 viewModel.deleteExpense(id)
             },
             onDismiss = { askDeleteExpenseId = null }
+        )
+    }
+
+    if (askLeave) {
+        val draft = state.isNew
+        ConfirmDialog(
+            title = if (draft) "这趟还没点确定" else "还没点确定",
+            text = if (draft) {
+                "离开的话，刚填的分段和支出都会丢掉。"
+            } else {
+                "改动已经存下来了，离开不会丢。"
+            },
+            confirmText = if (draft) "丢掉离开" else "离开",
+            confirmColor = if (draft) Red700 else Blue700,
+            onConfirm = {
+                askLeave = false
+                if (draft) viewModel.discardAndExit(onBack) else onBack()
+            },
+            onDismiss = { askLeave = false }
         )
     }
 
@@ -1094,6 +1153,8 @@ private fun CityRow(text: String, trail: String?, onClick: () -> Unit) {
 private fun ConfirmDialog(
     title: String,
     text: String,
+    confirmText: String = "删除",
+    confirmColor: Color = Red700,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1103,7 +1164,7 @@ private fun ConfirmDialog(
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text("删除", color = Red700) }
+            TextButton(onClick = onConfirm) { Text(confirmText, color = confirmColor) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("算了") }

@@ -40,8 +40,16 @@ import kotlinx.serialization.Serializable
 @Serializable
 object TripListRoute
 
+/**
+ * [isNew] = true 表示「刚点记一趟进来的」，这一趟还没点确定。
+ *
+ * 为什么要把这个信息一路传到详情页，而不是在详情页自己猜：
+ * 「新建」和「编辑」在返回时的规则完全不同——
+ * 新建没点确定就退出 = 整趟丢掉；编辑退出 = 什么都不丢。
+ * 猜（比如「没有分段就算新建」）会猜错：用户可能就是想先加一笔支出。
+ */
 @Serializable
-data class TripDetailRoute(val tripId: Long)
+data class TripDetailRoute(val tripId: Long, val isNew: Boolean = false)
 
 @Composable
 fun YiTangNavHost() {
@@ -54,8 +62,10 @@ fun YiTangNavHost() {
     ) {
         composable<TripListRoute> {
             TripListScreen(
-                // 「记一趟」建完记录、或者点某一条，都是去详情页
-                onOpenTrip = { tripId -> navController.navigate(TripDetailRoute(tripId = tripId)) }
+                // 「记一趟」建完记录（未确认）去详情页；点列表里已有的趟，isNew = false
+                onOpenTrip = { tripId, isNew ->
+                    navController.navigate(TripDetailRoute(tripId = tripId, isNew = isNew))
+                }
             )
         }
 
@@ -63,8 +73,8 @@ fun YiTangNavHost() {
             val route = backStackEntry.toRoute<TripDetailRoute>()
             TripDetailScreen(
                 tripId = route.tripId,
-                // 返回按钮在详情页内部处理：先调 discardIfEmpty 清掉没填过的空趟次，
-                // 再执行这里出栈。
+                // 返回 / 确定 都由详情页决定：确定要先写库，丢弃要先删库，
+                // 都不能先出栈再补刀（页面一退 ViewModel 就被清理，协程会被取消）。
                 onBack = { navController.popBackStack() }
             )
         }

@@ -64,7 +64,9 @@ private data class TransientState(
     val segmentDialog: SegmentDialog? = null,
     val expenseDialog: ExpenseDialog? = null,
     val cityPickTarget: CityTarget? = null,
-    val message: String? = null
+    val message: String? = null,
+    /** 进页面之后有没有动过东西：没动过就返回，不必弹「还没点确定」 */
+    val dirty: Boolean = false
 )
 
 data class TripDetailUiState(
@@ -81,6 +83,12 @@ data class TripDetailUiState(
     val recentCargos: List<String> = emptyList(),
     /** 内置地名树；首次读 assets 需要几十毫秒，期间为空列表 */
     val regions: List<ProvinceNode> = emptyList(),
+    /** true = 刚点「记一趟」进来的，右上角「确定」才有意义 */
+    val isNew: Boolean = false,
+    /** 分段和支出都还是空的 */
+    val isEmpty: Boolean = true,
+    /** 这一页动过没有（决定返回时要不要拦一下） */
+    val dirty: Boolean = false,
     val message: String? = null
 )
 
@@ -110,6 +118,9 @@ class TripDetailViewModel @Inject constructor(
 
     private val tripId: Long = savedStateHandle.get<Long>("tripId") ?: 0L
 
+    /** 是不是「刚点记一趟」进来的。新建时未点确定就退出 = 整趟丢掉 */
+    private val isNew: Boolean = savedStateHandle.get<Boolean>("isNew") ?: false
+
     private val transient = MutableStateFlow(TransientState())
 
     val state: StateFlow<TripDetailUiState> =
@@ -129,6 +140,8 @@ class TripDetailViewModel @Inject constructor(
                     recentCities = cities,
                     recentCargos = cargos,
                     regions = tree,
+                    isNew = isNew,
+                    dirty = extra.dirty,
                     message = extra.message
                 )
             } else {
@@ -146,6 +159,9 @@ class TripDetailViewModel @Inject constructor(
                     recentCities = cities,
                     recentCargos = cargos,
                     regions = tree,
+                    isNew = isNew,
+                    isEmpty = detail.segments.isEmpty() && detail.expenses.isEmpty(),
+                    dirty = extra.dirty,
                     message = extra.message
                 )
             }
@@ -166,6 +182,7 @@ class TripDetailViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatching { repository.updateDates(tripId, date, returnDate) }
+                .onSuccess { markDirty() }
                 .onFailure { showMessage(it.message ?: "保存失败") }
         }
     }
@@ -178,6 +195,7 @@ class TripDetailViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatching { repository.updateDates(tripId, trip.departDate, date) }
+                .onSuccess { markDirty() }
                 .onFailure { showMessage(it.message ?: "保存失败") }
         }
     }
@@ -272,6 +290,7 @@ class TripDetailViewModel @Inject constructor(
             runCatching { repository.saveSegment(tripId, dialog.segmentId, draft) }
                 .onSuccess {
                     closeSegmentDialog()
+                    markDirty()
                     // 存成功了才记，免得把输错的货物记成常用
                     viewModelScope.launch {
                         memory.rememberCity(draft.fromPlace)
@@ -288,6 +307,7 @@ class TripDetailViewModel @Inject constructor(
     fun deleteSegment(segmentId: Long) {
         viewModelScope.launch {
             runCatching { repository.deleteSegment(tripId, segmentId) }
+                .onSuccess { markDirty() }
                 .onFailure { showMessage(it.message ?: "删除失败") }
         }
     }
@@ -342,7 +362,10 @@ class TripDetailViewModel @Inject constructor(
                     draft = ExpenseDraft(category = dialog.category, amountCents = cents),
                     date = date
                 )
-            }.onSuccess { closeExpenseDialog() }
+            }.onSuccess {
+                closeExpenseDialog()
+                markDirty()
+            }
                 .onFailure { e ->
                     updateExpenseDialog { it.copy(error = e.message ?: "保存失败") }
                 }
@@ -352,6 +375,7 @@ class TripDetailViewModel @Inject constructor(
     fun deleteExpense(expenseId: Long) {
         viewModelScope.launch {
             runCatching { repository.deleteExpense(expenseId) }
+                .onSuccess { markDirty() }
                 .onFailure { showMessage(it.message ?: "删除失败") }
         }
     }
@@ -367,16 +391,46 @@ class TripDetailViewModel @Inject constructor(
     }
 
     /**
-     * 返回时调用：什么都没填的空趟次直接丢掉。
+     * 右上角「确定」：这趟正式记下来，然后退出。
      *
-     * 不等删除完成再退出——用户点返回就该立刻回去，
-     * 删除在 ViewModel 的协程里继续跑，跑完列表自己会刷新。
+     * 空趟点确定没意义（列表里会出现一条什么都没有的卡片），
+     * 所以拦一下，让用户先加一段运输。
+     *
+     * 【为什么先写库再 onExit】
+     * 出栈会立刻销毁页面、清理 ViewModel，viewModelScope 跟着取消。
+     * 先出栈再写库，写库的协程根本没机会跑（老版本空记录就是这么留下来的）。
+     * 现在等 confirmed = 1 写成功，才回调退出。
      */
-    fun discardIfEmpty() {
-        viewModelScope.launch { runCatching { repository.discardIfEmpty(tripId) } }
+    fun confirmAndExit(onExit: () -> Unit) {
+        val ui = state.value
+        if (ui.isEmpty) {
+            showMessage("还没填内容，先加一段运输")
+            return
+        }
+        viewModelScope.launch {
+            runCatching { repository.confirmTrip(tripId) }
+                .onSuccess { onExit() }
+                .onFailure { showMessage(it.message ?: "保存失败") }
+        }
+    }
+
+    /**
+     * 丢掉这一趟：物理删除后退出。
+     *
+     * 只有「新建了、没点确定」的趟才走这里——
+     * 它本来就还没进过列表，删掉不损失任何已经认可的账。
+     * 同样等删完了才回调退出，避免「删一半页面先没了」。
+     */
+    fun discardAndExit(onExit: () -> Unit) {
+        viewModelScope.launch {
+            runCatching { repository.discardTrip(tripId) }
+            onExit()
+        }
     }
 
     fun dismissMessage() = updateTransient { it.copy(message = null) }
+
+    private fun markDirty() = updateTransient { it.copy(dirty = true) }
 
     private fun showMessage(text: String) = updateTransient { it.copy(message = text) }
 

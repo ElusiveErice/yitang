@@ -42,9 +42,16 @@ interface TripDao {
      * 否则可能出现「主单查到了，但那一刻分段正被另一个事务改到一半」的不一致。
      *
      * deletedAt IS NULL 是软删除过滤：删掉的趟次还在表里，只是不显示。
+     *
+     * confirmed = 1 是「点确定了吗」的过滤（v10）：没点确定的趟只在详情页里活着，
+     * 列表永远看不到它。空记录问题在 SQL 层就被挡住，
+     * 不再依赖「离开页面时记得删」这种容易跑不完的兜底。
      */
     @Transaction
-    @Query("SELECT * FROM trips WHERE deletedAt IS NULL ORDER BY departDate DESC, id DESC")
+    @Query(
+        "SELECT * FROM trips WHERE deletedAt IS NULL AND confirmed = 1 " +
+            "ORDER BY departDate DESC, id DESC"
+    )
     fun observeTrips(): Flow<List<TripWithDetails>>
 
     /** 详情页的数据源。id 不存在时列表为空，Flow 会推 null 出来 */
@@ -84,6 +91,15 @@ interface TripDao {
      */
     @Query("DELETE FROM trips WHERE id = :tripId")
     suspend fun deleteTripHard(tripId: Long)
+
+    /**
+     * 点「确定」：这趟才算真的记下来了，从此出现在列表里。
+     *
+     * 只 SET 两列，不用 @Update 整行覆盖——整行覆盖要把 createdAt 之类
+     * 原样带回来，漏一个就被清零。
+     */
+    @Query("UPDATE trips SET confirmed = 1, updatedAt = :now WHERE id = :tripId")
+    suspend fun confirmTrip(tripId: Long, now: Long = System.currentTimeMillis())
 
     // ---------- 分段 ----------
 
