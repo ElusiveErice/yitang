@@ -13,25 +13,28 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 下面三个 Draft 是「界面要保存的数据」的纯数据形态。
+ * 下面两个 Draft 是「界面要保存的数据」的纯数据形态。
  *
- * 【为什么 ViewModel 不直接组装 Trip / TripSegment 实体】
- * 1. 实体里有 id、createdAt、sortIndex 这些界面根本不知道的字段，
+ * 【为什么 ViewModel 不直接组装实体】
+ * 1. 实体里有 id、sortIndex、createdAt 这些界面根本不知道的字段，
  *    让界面去填它们，迟早会填错。
  * 2. 分层：界面只描述「用户想存什么」，怎么落库是 Repository 的事。
- *    以后加字段（比如 ETC 费用），改实体和 Repository 就行，界面不受影响。
  * 3. 金额用 cents 的 Long 传，不用文本、不用 Money——跨层只用最原始的类型。
  */
 
-/** 一段运输的草稿，来自编辑页（v5 起没有货主、没有「空驶」标记） */
+/** 一段运输的草稿（v5 起没有货主、没有「空驶」标记） */
 data class SegmentDraft(
     val fromPlace: String = "",
     val toPlace: String = "",
     val cargoName: String = "",
     val freightCents: Long = 0L,
-    val infoFeeCents: Long = 0L,
-    val distanceKm: Int? = null
-)
+    val infoFeeCents: Long = 0L
+) {
+    /** 判断用户是不是真的填了内容，挡掉「点了保存但什么都没写」的空段 */
+    val hasContent: Boolean
+        get() = fromPlace.isNotBlank() || toPlace.isNotBlank() ||
+            cargoName.isNotBlank() || freightCents > 0L
+}
 
 /** 一笔支出的草稿 */
 data class ExpenseDraft(
@@ -40,28 +43,17 @@ data class ExpenseDraft(
 )
 
 /**
- * 一次保存的完整输入。
- * tripId = 0 表示新建；createdAt 只在编辑已有趟次时有用（要保留原始创建时间）。
- *
- * 注意它比实体少了很多字段：startPlace / endPlace / plateNo 这些
- * 在 v2 里已经从实体删掉了，路线由分段推导。
- */
-data class TripDraft(
-    val tripId: Long = 0L,
-    val createdAt: Long = 0L,
-    val departDate: LocalDate,
-    val returnDate: LocalDate?,
-    val segments: List<SegmentDraft>,
-    val expenses: List<ExpenseDraft>
-)
-
-/**
  * 行程仓库：界面层唯一能碰数据的入口。
  *
- * 【为什么要有 Repository 这一层，而不是 ViewModel 直接用 DAO】
- * - 有的操作要跨多张表（保存一趟 = 1 主单 + N 分段 + M 支出），这个「组合动作」得有地方放。
- * - 事务边界属于业务规则，不该让 ViewModel 关心。
- * - 将来数据来源变了（比如加云同步），只改这里，界面不用动。
+ * 【v6：从「整趟保存」改成「按动作保存」】
+ * 以前界面是一个大表单，一次 save() 把主单 + 全部分段 + 全部支出重写一遍。
+ * 现在编辑拆散在详情页里：改日期、改一段、改一笔，各自是独立动作，
+ * 每个动作只写自己那一行（删段时多一步重排序号）。
+ *
+ * 好处：
+ * - 弹窗里点「保存」只影响那一段，用户不用理解「整趟」的边界；
+ * - 分段 id 稳定了，挂在分段上的欠款（receivables，ON DELETE CASCADE）
+ *   不会因为「改了一段」而被连带删掉。
  */
 @Singleton
 class TripRepository @Inject constructor(
@@ -75,87 +67,118 @@ class TripRepository @Inject constructor(
     fun observeTrip(tripId: Long): Flow<TripWithDetails?> = tripDao.observeTrip(tripId)
 
     /**
-     * 【整个 App 最重要的一段代码】
-     * 主单 + 分段 + 支出 一次性写入，必须在同一个事务里。
+     * 新建一趟：立刻落一条只有出车日期的空记录，返回 id。
      *
-     * 为什么？假设没有事务：
-     * 主单插进去了 → 分段插到一半 App 被系统杀掉 → 数据库里留下一条「没有任何分段」的趟次。
-     * 用户下次打开看到一趟空的，毛利是 0，还以为自己记错了。
-     *
-     * database.withTransaction 保证：要么全成功，要么全回滚，绝不留半条脏数据。
-     * 它是 suspend 的，内部切到 Room 的 IO 线程池执行，不阻塞主线程。
+     * 为什么先插库，而不是「在内存里攒着、第一次保存时再插」？
+     * 因为详情页的每个弹窗都是「改完立刻写库」，页面底部没有总保存按钮。
+     * 没有已存在的 tripId，分段就无处可挂。
+     * 代价是点完「记一趟」立刻退出会留下空记录——
+     * 这个由 [discardIfEmpty] 在离开页面时兜底清掉。
      */
-    suspend fun save(draft: TripDraft): Long = database.withTransaction {
+    suspend fun createTrip(departDate: LocalDate = LocalDate.now()): Long {
         val now = System.currentTimeMillis()
+        return tripDao.insertTrip(
+            Trip(departDate = departDate, returnDate = null, createdAt = now, updatedAt = now)
+        )
+    }
 
-        // ---- 第一步：主单（新建 or 更新） ----
-        val tripId = if (draft.tripId == 0L) {
-            tripDao.insertTrip(
-                Trip(
-                    departDate = draft.departDate,
-                    returnDate = draft.returnDate,
-                    createdAt = now,
-                    updatedAt = now
+    /** 改出发 / 回家日期。填了回家日期，这趟就自动算「已结束」（状态是推导出来的） */
+    suspend fun updateDates(tripId: Long, departDate: LocalDate, returnDate: LocalDate?) =
+        tripDao.updateDates(tripId = tripId, departDate = departDate, returnDate = returnDate)
+
+    /**
+     * 新增或修改一段运输。
+     *
+     * [segmentId] 为空 = 新增：sortIndex 取当前最大值 +1，追加到末尾。
+     * 不为空 = 修改：把库里那一行读出来，只覆盖用户能编辑的字段。
+     *
+     * 【为什么修改时要「读出来再 copy」，而不是直接拼一个新实体】
+     * @Update 是整行覆盖。新拼的实体如果漏了 tripId 或 sortIndex，
+     * 这一行就会变成「不属于任何趟、排序为 0」，在列表里直接消失。
+     */
+    suspend fun saveSegment(tripId: Long, segmentId: Long?, draft: SegmentDraft) =
+        database.withTransaction {
+            if (segmentId == null) {
+                tripDao.insertSegment(
+                    TripSegment(
+                        tripId = tripId,
+                        sortIndex = tripDao.maxSortIndex(tripId) + 1,
+                        fromPlace = draft.fromPlace.trim(),
+                        toPlace = draft.toPlace.trim(),
+                        cargoName = draft.cargoName.trim(),
+                        freightCents = draft.freightCents,
+                        infoFeeCents = draft.infoFeeCents
+                    )
+                )
+            } else {
+                val existing = tripDao.segmentById(segmentId) ?: return@withTransaction
+                tripDao.updateSegment(
+                    existing.copy(
+                        fromPlace = draft.fromPlace.trim(),
+                        toPlace = draft.toPlace.trim(),
+                        cargoName = draft.cargoName.trim(),
+                        freightCents = draft.freightCents,
+                        infoFeeCents = draft.infoFeeCents
+                    )
+                )
+            }
+        }
+
+    /**
+     * 删一段，并把剩下各段重新编号成 0,1,2…
+     *
+     * 为什么要重排：界面上显示的是「第 N 段」，编号直接来自 sortIndex。
+     * 删掉第 2 段后如果不重排，剩下的会显示成「第 1 段、第 3 段、第 4 段」。
+     * 同一事务里做，不会出现「删了但没排完」的中间状态。
+     */
+    suspend fun deleteSegment(tripId: Long, segmentId: Long) = database.withTransaction {
+        tripDao.deleteSegment(segmentId)
+        tripDao.segmentIdsInOrder(tripId).forEachIndexed { index, id ->
+            tripDao.setSortIndex(id, index)
+        }
+    }
+
+    suspend fun saveExpense(
+        tripId: Long,
+        expenseId: Long?,
+        draft: ExpenseDraft,
+        date: LocalDate
+    ) = database.withTransaction {
+        if (expenseId == null) {
+            tripDao.insertExpense(
+                Expense(
+                    tripId = tripId,
+                    category = draft.category,
+                    amountCents = draft.amountCents,
+                    date = date
                 )
             )
         } else {
-            // 更新时必须把 createdAt 原样带回：@Update 是整行覆盖，不传就变成 0。
-            // deletedAt = null 是兜底：万一这行之前被软删过，编辑保存等于复活它。
-            tripDao.updateTrip(
-                Trip(
-                    id = draft.tripId,
-                    departDate = draft.departDate,
-                    returnDate = draft.returnDate,
-                    createdAt = draft.createdAt,
-                    updatedAt = now,
-                    deletedAt = null
-                )
-            )
-            draft.tripId
-        }
-
-        // ---- 第二步：分段，先全删再全插 ----
-        // 不做差异对比，简单可靠。整段代码在事务里，用户看到的是「瞬间替换」。
-        tripDao.clearSegments(tripId)
-        if (draft.segments.isNotEmpty()) {
-            tripDao.insertSegments(
-                // mapIndexed 的 index 直接当 sortIndex，界面上第几段就是第几段
-                draft.segments.mapIndexed { index, item ->
-                    TripSegment(
-                        tripId = tripId,
-                        sortIndex = index,
-                        fromPlace = item.fromPlace.trim(),
-                        toPlace = item.toPlace.trim(),
-                        cargoName = item.cargoName.trim(),
-                        // 没拉到货的段，界面传进来就是 0，这里不再做额外处理
-                        freightCents = item.freightCents,
-                        infoFeeCents = item.infoFeeCents,
-                        distanceKm = item.distanceKm
-                    )
-                }
+            val existing = tripDao.expenseById(expenseId) ?: return@withTransaction
+            tripDao.updateExpense(
+                existing.copy(category = draft.category, amountCents = draft.amountCents)
             )
         }
-
-        // ---- 第三步：支出，同样是先删后插 ----
-        tripDao.clearExpenses(tripId)
-        if (draft.expenses.isNotEmpty()) {
-            tripDao.insertExpenses(
-                draft.expenses.map { item ->
-                    Expense(
-                        tripId = tripId,
-                        category = item.category,
-                        amountCents = item.amountCents,
-                        // V1 支出只挂整趟，日期统一用出车日期
-                        date = draft.departDate
-                    )
-                }
-            )
-        }
-
-        // 事务块的返回值 = 新建或更新后的 tripId
-        tripId
     }
+
+    suspend fun deleteExpense(expenseId: Long) = tripDao.deleteExpense(expenseId)
 
     /** 软删除，真正的 SQL 在 DAO 里（只打 deletedAt 时间戳） */
     suspend fun softDelete(tripId: Long) = tripDao.softDeleteTrip(tripId)
+
+    /**
+     * 离开详情页时的兜底：这一趟如果一段运输、一笔支出都没有，
+     * 说明是点「记一趟」之后什么都没填就退出了，直接物理删掉，
+     * 免得列表里堆一串空记录。
+     *
+     * 返回 true 表示确实删了。
+     */
+    suspend fun discardIfEmpty(tripId: Long): Boolean = database.withTransaction {
+        if (tripDao.countSegments(tripId) == 0 && tripDao.countExpenses(tripId) == 0) {
+            tripDao.deleteTripHard(tripId)
+            true
+        } else {
+            false
+        }
+    }
 }

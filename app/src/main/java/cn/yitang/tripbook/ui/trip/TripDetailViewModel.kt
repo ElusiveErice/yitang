@@ -3,24 +3,88 @@ package cn.yitang.tripbook.ui.trip
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cn.yitang.tripbook.core.Money
+import cn.yitang.tripbook.core.sanitizeMoneyInput
+import cn.yitang.tripbook.data.local.entity.Expense
+import cn.yitang.tripbook.data.local.entity.ExpenseCategory
+import cn.yitang.tripbook.data.local.entity.TripSegment
 import cn.yitang.tripbook.data.local.model.TripWithDetails
+import cn.yitang.tripbook.data.repository.ExpenseDraft
+import cn.yitang.tripbook.data.repository.SegmentDraft
 import cn.yitang.tripbook.data.repository.TripRepository
 import cn.yitang.tripbook.domain.ProfitCalculator
 import cn.yitang.tripbook.domain.TripMoney
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import javax.inject.Inject
+
+/**
+ * 「改一段运输」弹窗的状态。
+ *
+ * 【金额为什么是 String】
+ * 输入过程有中间态："12." "12.3"。一边输入一边转 Money 会把 "12."
+ * 变成 1200 再回写成 "12"，光标乱跳、小数点打不进去。
+ * 输入框绑 String，只在保存那一刻才解析成分。
+ */
+data class SegmentDialog(
+    /** null = 新增一段；非空 = 改某一段，对应 trip_segments.id */
+    val segmentId: Long? = null,
+    val fromPlace: String = "",
+    val toPlace: String = "",
+    val cargoName: String = "",
+    val freightText: String = "",
+    val infoFeeText: String = "",
+    /** 非空时显示在弹窗里，比如「路线、货物、运费至少填一个」 */
+    val error: String? = null
+)
+
+/** 「记一笔支出」弹窗的状态 */
+data class ExpenseDialog(
+    val expenseId: Long? = null,
+    val category: ExpenseCategory = ExpenseCategory.FUEL,
+    val amountText: String = "",
+    val error: String? = null
+)
+
+/** 只有弹窗和提示这一小块是「界面自己的临时状态」，其余都来自数据库 */
+private data class TransientState(
+    val segmentDialog: SegmentDialog? = null,
+    val expenseDialog: ExpenseDialog? = null,
+    val message: String? = null
+)
 
 data class TripDetailUiState(
     val loading: Boolean = true,
     val detail: TripWithDetails? = null,
-    val money: TripMoney? = null
+    val money: TripMoney? = null,
+    val segmentDialog: SegmentDialog? = null,
+    val expenseDialog: ExpenseDialog? = null,
+    val message: String? = null
 )
 
+/**
+ * 详情页 ViewModel —— 现在整个 App 只有这一个编辑入口。
+ *
+ * ========== 数据从哪来 ==========
+ *
+ *   repository.observeTrip(tripId)  ← 数据库实况（唯一真相）
+ *              │
+ *              ├─ combine ─┬─ 弹窗/提示的临时状态（TransientState）
+ *              ▼           ▼
+ *        TripDetailUiState → 界面
+ *
+ * 为什么不做成「进页面拷一份数据到内存里改，最后统一保存」：
+ * 详情页每个动作（改日期、存一段、存一笔）都是独立的、立刻落库的。
+ * 数据永远只有数据库一份，界面是它的投影，
+ * 所以不存在「页面上显示 8000，库里其实是 7000」这种不同步。
+ */
 @HiltViewModel
 class TripDetailViewModel @Inject constructor(
     private val repository: TripRepository,
@@ -29,31 +93,231 @@ class TripDetailViewModel @Inject constructor(
 
     private val tripId: Long = savedStateHandle.get<Long>("tripId") ?: 0L
 
-    val state: StateFlow<TripDetailUiState> = repository.observeTrip(tripId)
-        .map { detail ->
+    private val transient = MutableStateFlow(TransientState())
+
+    val state: StateFlow<TripDetailUiState> =
+        combine(repository.observeTrip(tripId), transient) { detail, extra ->
             if (detail == null) {
-                TripDetailUiState(loading = false, detail = null, money = null)
+                TripDetailUiState(
+                    loading = false,
+                    segmentDialog = extra.segmentDialog,
+                    expenseDialog = extra.expenseDialog,
+                    message = extra.message
+                )
             } else {
                 TripDetailUiState(
                     loading = false,
                     detail = detail,
+                    // 每次数据库一变就重算一遍：改一段运费，毛利立刻跟着动
                     money = ProfitCalculator.compute(
                         segments = detail.orderedSegments(),
                         expenses = detail.expenses
-                    )
+                    ),
+                    segmentDialog = extra.segmentDialog,
+                    expenseDialog = extra.expenseDialog,
+                    message = extra.message
                 )
             }
-        }
-        .stateIn(
+        }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = TripDetailUiState()
         )
 
-    fun delete(onDeleted: () -> Unit) {
+    // ---------- 日期（点一下就改，立刻落库） ----------
+
+    fun onDepartDateChange(date: LocalDate) {
+        val trip = state.value.detail?.trip ?: return
+        val returnDate = trip.returnDate
+        if (returnDate != null && returnDate.isBefore(date)) {
+            showMessage("回家日期比出发日期早，先把回家日期改掉")
+            return
+        }
         viewModelScope.launch {
-            repository.softDelete(tripId)
-            onDeleted()
+            runCatching { repository.updateDates(tripId, date, returnDate) }
+                .onFailure { showMessage(it.message ?: "保存失败") }
         }
     }
+
+    fun onReturnDateChange(date: LocalDate?) {
+        val trip = state.value.detail?.trip ?: return
+        if (date != null && date.isBefore(trip.departDate)) {
+            showMessage("回家日期不能早于出发日期")
+            return
+        }
+        viewModelScope.launch {
+            runCatching { repository.updateDates(tripId, trip.departDate, date) }
+                .onFailure { showMessage(it.message ?: "保存失败") }
+        }
+    }
+
+    // ---------- 分段弹窗 ----------
+
+    /** 传 null = 新加一段；传实体 = 改那一段，字段先按库里现值填好 */
+    fun openSegmentDialog(segment: TripSegment? = null) {
+        updateTransient {
+            it.copy(
+                segmentDialog = if (segment == null) {
+                    SegmentDialog()
+                } else {
+                    SegmentDialog(
+                        segmentId = segment.id,
+                        fromPlace = segment.fromPlace,
+                        toPlace = segment.toPlace,
+                        cargoName = segment.cargoName,
+                        freightText = if (segment.freightCents > 0L) {
+                            Money(segment.freightCents).plain()
+                        } else {
+                            ""
+                        },
+                        infoFeeText = if (segment.infoFeeCents > 0L) {
+                            Money(segment.infoFeeCents).plain()
+                        } else {
+                            ""
+                        }
+                    )
+                }
+            )
+        }
+    }
+
+    fun updateSegmentDialog(transform: (SegmentDialog) -> SegmentDialog) {
+        updateTransient { current ->
+            current.copy(segmentDialog = current.segmentDialog?.let(transform))
+        }
+    }
+
+    fun onSegmentFreightChange(value: String) =
+        updateSegmentDialog { it.copy(freightText = sanitizeMoneyInput(value), error = null) }
+
+    fun onSegmentInfoFeeChange(value: String) =
+        updateSegmentDialog { it.copy(infoFeeText = sanitizeMoneyInput(value), error = null) }
+
+    fun closeSegmentDialog() = updateTransient { it.copy(segmentDialog = null) }
+
+    fun saveSegmentDialog() {
+        val dialog = transient.value.segmentDialog ?: return
+        val draft = SegmentDraft(
+            fromPlace = dialog.fromPlace,
+            toPlace = dialog.toPlace,
+            cargoName = dialog.cargoName,
+            freightCents = Money.parse(dialog.freightText)?.cents ?: 0L,
+            infoFeeCents = Money.parse(dialog.infoFeeText)?.cents ?: 0L
+        )
+        // 三个都空就等于没填，不让它落库变成一段「未填路线」
+        if (!draft.hasContent) {
+            updateSegmentDialog { it.copy(error = "路线、货物、运费至少填一个") }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { repository.saveSegment(tripId, dialog.segmentId, draft) }
+                .onSuccess { closeSegmentDialog() }
+                .onFailure { e ->
+                    updateSegmentDialog { it.copy(error = e.message ?: "保存失败") }
+                }
+        }
+    }
+
+    fun deleteSegmentInDialog() {
+        val segmentId = transient.value.segmentDialog?.segmentId ?: return
+        viewModelScope.launch {
+            runCatching { repository.deleteSegment(tripId, segmentId) }
+                .onSuccess { closeSegmentDialog() }
+                .onFailure { e -> updateSegmentDialog { it.copy(error = e.message ?: "删除失败") } }
+        }
+    }
+
+    // ---------- 支出弹窗 ----------
+
+    fun openExpenseDialog(expense: Expense? = null) {
+        updateTransient {
+            it.copy(
+                expenseDialog = if (expense == null) {
+                    ExpenseDialog()
+                } else {
+                    ExpenseDialog(
+                        expenseId = expense.id,
+                        category = expense.category,
+                        amountText = if (expense.amountCents > 0L) {
+                            Money(expense.amountCents).plain()
+                        } else {
+                            ""
+                        }
+                    )
+                }
+            )
+        }
+    }
+
+    fun updateExpenseDialog(transform: (ExpenseDialog) -> ExpenseDialog) {
+        updateTransient { current ->
+            current.copy(expenseDialog = current.expenseDialog?.let(transform))
+        }
+    }
+
+    fun onExpenseAmountChange(value: String) =
+        updateExpenseDialog { it.copy(amountText = sanitizeMoneyInput(value), error = null) }
+
+    fun closeExpenseDialog() = updateTransient { it.copy(expenseDialog = null) }
+
+    fun saveExpenseDialog() {
+        val dialog = transient.value.expenseDialog ?: return
+        val cents = Money.parse(dialog.amountText)?.cents ?: 0L
+        // 0 元的支出没有意义，挡在弹窗里，别让它进库后再被过滤
+        if (cents <= 0L) {
+            updateExpenseDialog { it.copy(error = "金额要大于 0") }
+            return
+        }
+        val date = state.value.detail?.trip?.departDate ?: LocalDate.now()
+        viewModelScope.launch {
+            runCatching {
+                repository.saveExpense(
+                    tripId = tripId,
+                    expenseId = dialog.expenseId,
+                    draft = ExpenseDraft(category = dialog.category, amountCents = cents),
+                    date = date
+                )
+            }.onSuccess { closeExpenseDialog() }
+                .onFailure { e ->
+                    updateExpenseDialog { it.copy(error = e.message ?: "保存失败") }
+                }
+        }
+    }
+
+    fun deleteExpenseInDialog() {
+        val expenseId = transient.value.expenseDialog?.expenseId ?: return
+        viewModelScope.launch {
+            runCatching { repository.deleteExpense(expenseId) }
+                .onSuccess { closeExpenseDialog() }
+                .onFailure { e -> updateExpenseDialog { it.copy(error = e.message ?: "删除失败") } }
+        }
+    }
+
+    // ---------- 页面级动作 ----------
+
+    fun delete(onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            runCatching { repository.softDelete(tripId) }
+                .onSuccess { onDeleted() }
+                .onFailure { showMessage(it.message ?: "删除失败") }
+        }
+    }
+
+    /**
+     * 返回时调用：什么都没填的空趟次直接丢掉。
+     *
+     * 不等删除完成再退出——用户点返回就该立刻回去，
+     * 删除在 ViewModel 的协程里继续跑，跑完列表自己会刷新。
+     */
+    fun discardIfEmpty() {
+        viewModelScope.launch { runCatching { repository.discardIfEmpty(tripId) } }
+    }
+
+    fun dismissMessage() = updateTransient { it.copy(message = null) }
+
+    private fun showMessage(text: String) = updateTransient { it.copy(message = text) }
+
+    /** 弹窗状态和提示共用这一个入口，避免多处 _state.update 写重 */
+    private fun updateTransient(transform: (TransientState) -> TransientState) =
+        transient.update(transform)
 }

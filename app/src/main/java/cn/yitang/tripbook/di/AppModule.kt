@@ -16,7 +16,7 @@ import javax.inject.Singleton
  * 依赖注入的「工厂说明书」。
  *
  * 【解决了什么问题】
- * TripRepository 的构造函数要一个 AppDatabase，TripEditViewModel 又要一个 TripRepository。
+ * TripRepository 的构造函数要一个 AppDatabase，TripDetailViewModel 又要一个 TripRepository。
  * 手动 new 的话，每个创建点都得自己保证「数据库只建一次」。
  * Hilt 把这条链自动串起来：只要类上写了 @Inject constructor，需要的地方就能自动造出来。
  *

@@ -10,6 +10,7 @@ import cn.yitang.tripbook.data.local.entity.Trip
 import cn.yitang.tripbook.data.local.entity.TripSegment
 import cn.yitang.tripbook.data.local.model.TripWithDetails
 import kotlinx.coroutines.flow.Flow
+import java.time.LocalDate
 
 /**
  * 行程相关的数据库操作。
@@ -21,7 +22,14 @@ import kotlinx.coroutines.flow.Flow
  *
  * 【为什么返回 Flow 而不是 List】
  * Flow 是「可观察查询」：trips 表一变，Room 自动重跑这条 SQL 并推新结果。
- * 界面层不需要任何「手动刷新」逻辑——保存完页面自动就是最新的。
+ * 界面层不需要任何「手动刷新」逻辑——改完日期、加完分段，页面自动就是最新的。
+ *
+ * 【v6 起：改成了「按行增删改」】
+ * 原来的做法是「保存一趟 = 把分段和支出全删了重插」，简单，但有两个代价：
+ * 1. 每次保存分段 id 全变；
+ * 2. 删除分段会触发 receivables 的 ON DELETE CASCADE，把挂在这一段上的欠款一起带走。
+ * 现在编辑拆成了日期、单段、单笔三个独立动作，每个动作只碰自己那一行，
+ * 上面两个问题都不存在了。
  */
 @Dao
 interface TripDao {
@@ -39,49 +47,92 @@ interface TripDao {
     @Query("SELECT * FROM trips WHERE deletedAt IS NULL ORDER BY departDate DESC, id DESC")
     fun observeTrips(): Flow<List<TripWithDetails>>
 
-    /** 详情页 / 编辑页的数据源。id 不存在时列表为空，Flow 会推 null 出来 */
+    /** 详情页的数据源。id 不存在时列表为空，Flow 会推 null 出来 */
     @Transaction
     @Query("SELECT * FROM trips WHERE id = :tripId AND deletedAt IS NULL")
     fun observeTrip(tripId: Long): Flow<TripWithDetails?>
 
-    /** 返回新插入行的自增 id，Repository 用它继续往子表插数据 */
+    /** 返回新插入行的自增 id */
     @Insert
     suspend fun insertTrip(trip: Trip): Long
 
     /**
-     * 按主键整行更新。
-     * 注意：@Update 是「整行覆盖」，没赋值的字段会变成默认值。
-     * 所以 Repository 更新时会把 createdAt 这些不该变的字段一起带上。
+     * 改日期。
+     *
+     * 这里不用 @Update 整行覆盖，是因为 @Update 要求把 createdAt 之类
+     * 不该动的字段一起带回来，漏一个就被清零。只 SET 需要的列最安全。
      */
-    @Update
-    suspend fun updateTrip(trip: Trip)
+    @Query(
+        "UPDATE trips SET departDate = :departDate, returnDate = :returnDate, updatedAt = :now " +
+            "WHERE id = :tripId"
+    )
+    suspend fun updateDates(
+        tripId: Long,
+        departDate: LocalDate,
+        returnDate: LocalDate?,
+        now: Long = System.currentTimeMillis()
+    )
 
     /** 软删除：只打时间戳，不真删。账目数据不做物理删除，误删还能捞回来 */
     @Query("UPDATE trips SET deletedAt = :timestamp, updatedAt = :timestamp WHERE id = :tripId")
     suspend fun softDeleteTrip(tripId: Long, timestamp: Long = System.currentTimeMillis())
 
-    @Insert
-    suspend fun insertSegments(segments: List<TripSegment>)
-
     /**
-     * 清空某一趟的所有分段——这是「先删后插」策略的一半。
-     *
-     * 保存时不管哪一段改了，全部清掉重插：
-     * 好处是不用写复杂的差异对比（哪段新增、哪段修改、哪段删除）；
-     * 代价是分段数据库 id 每次保存都会变。
-     * 所以界面上列表的 key 不能用数据库 id，用的是 ViewModel 自己维护的本地 key
-     * （见 SegmentRow.key 和 nextKey）。
+     * 物理删除一条「什么都没填」的空趟次。
+     * 只在前面的计数确认过「零分段零支出」时才会被调用，
+     * 相当于撤销用户误点「记一趟」的那一下。
      */
-    @Query("DELETE FROM trip_segments WHERE tripId = :tripId")
-    suspend fun clearSegments(tripId: Long)
+    @Query("DELETE FROM trips WHERE id = :tripId")
+    suspend fun deleteTripHard(tripId: Long)
+
+    // ---------- 分段 ----------
 
     @Insert
-    suspend fun insertExpenses(expenses: List<Expense>)
+    suspend fun insertSegment(segment: TripSegment): Long
 
-    @Query("DELETE FROM expenses WHERE tripId = :tripId")
-    suspend fun clearExpenses(tripId: Long)
+    /** 整行更新。调用方必须传回完整的实体（从库里读出来的那份 copy 改几个字段） */
+    @Update
+    suspend fun updateSegment(segment: TripSegment)
 
-    /** 备用：只想要运费总额时直接 SQL 汇总，不用把整趟对象查出来 */
-    @Query("SELECT COALESCE(SUM(freightCents), 0) FROM trip_segments WHERE tripId = :tripId")
-    suspend fun freightCentsOf(tripId: Long): Long
+    @Query("DELETE FROM trip_segments WHERE id = :segmentId")
+    suspend fun deleteSegment(segmentId: Long)
+
+    /** 新段追加到末尾用：拿到当前最大排序号，+1 就是新段的 sortIndex */
+    @Query("SELECT COALESCE(MAX(sortIndex), -1) FROM trip_segments WHERE tripId = :tripId")
+    suspend fun maxSortIndex(tripId: Long): Int
+
+    /** 取单行：改一段时先读出来，只覆盖用户能改的字段，其余原样保留 */
+    @Query("SELECT * FROM trip_segments WHERE id = :segmentId")
+    suspend fun segmentById(segmentId: Long): TripSegment?
+
+    /** 取一趟里所有段的 id，按当前顺序：删段之后用来重新编号 */
+    @Query("SELECT id FROM trip_segments WHERE tripId = :tripId ORDER BY sortIndex, id")
+    suspend fun segmentIdsInOrder(tripId: Long): List<Long>
+
+    /** 收紧密集排序：删掉中间某段后，后面的 sortIndex 会有空洞，重新排成 0,1,2… */
+    @Query("UPDATE trip_segments SET sortIndex = :sortIndex WHERE id = :segmentId")
+    suspend fun setSortIndex(segmentId: Long, sortIndex: Int)
+
+    // ---------- 支出 ----------
+
+    @Insert
+    suspend fun insertExpense(expense: Expense): Long
+
+    @Update
+    suspend fun updateExpense(expense: Expense)
+
+    /** 取单笔：改一笔时先读出来，只覆盖金额和类型 */
+    @Query("SELECT * FROM expenses WHERE id = :expenseId")
+    suspend fun expenseById(expenseId: Long): Expense?
+
+    @Query("DELETE FROM expenses WHERE id = :expenseId")
+    suspend fun deleteExpense(expenseId: Long)
+
+    // ---------- 计数（判断空趟次用） ----------
+
+    @Query("SELECT COUNT(*) FROM trip_segments WHERE tripId = :tripId")
+    suspend fun countSegments(tripId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM expenses WHERE tripId = :tripId")
+    suspend fun countExpenses(tripId: Long): Int
 }

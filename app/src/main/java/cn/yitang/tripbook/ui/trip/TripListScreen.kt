@@ -44,7 +44,7 @@ import cn.yitang.tripbook.ui.theme.Red700
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TripListScreen(
-    onAddTrip: () -> Unit,
+    // 建完新趟直接拿到 id，跳详情页（详情页就是编辑页）
     onOpenTrip: (Long) -> Unit,
     viewModel: TripListViewModel = hiltViewModel()
 ) {
@@ -61,7 +61,7 @@ fun TripListScreen(
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = onAddTrip,
+                onClick = { viewModel.createTrip(onCreated = onOpenTrip) },
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                 text = { Text("记一趟") }
             )

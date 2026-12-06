@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -37,7 +38,7 @@ data class TripListUiState(
  */
 @HiltViewModel
 class TripListViewModel @Inject constructor(
-    repository: TripRepository
+    private val repository: TripRepository
 ) : ViewModel() {
 
     val uiState: StateFlow<TripListUiState> = repository.observeTrips()
@@ -52,4 +53,20 @@ class TripListViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = TripListUiState()              // 默认 loading = true
         )
+
+    /**
+     * 点「记一趟」：先落一条只有今天日期的空记录，拿到 id 再跳详情页。
+     *
+     * 为什么不直接跳一个「新建页」：
+     * 详情页的日期、分段、支出都是「改完立刻写库」，
+     * 没有 tripId 就无处可写。所以先建记录，详情页就是编辑页。
+     *
+     * 如果用户跳过去什么都没填就返回，详情页会调 discardIfEmpty 把这条删掉。
+     */
+    fun createTrip(onCreated: (Long) -> Unit) {
+        viewModelScope.launch {
+            val id = repository.createTrip()
+            onCreated(id)
+        }
+    }
 }

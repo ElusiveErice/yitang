@@ -33,25 +33,27 @@ app/src/main/java/cn/yitang/tripbook/
 └── ui/
     ├── MainActivity.kt   YiTangNavHost.kt
     ├── theme/
-    └── trip/             列表 / 编辑 / 详情 三屏 + 对应 ViewModel
+    └── trip/             列表 / 详情 两屏（详情页即编辑页）+ 对应 ViewModel
 ```
 
 ## 已实现（V1）
 
-- 记一趟：出车日期、回家日期（填了就算这趟结束）
-- 多分段录入：任意加段，每段独立货物、运费、信息费；放空的段运费留空即可
-- 本趟支出：加油 / 维修 / 过路费 / 装卸费 / 罚款（五类）
-- 实时合计：底部常驻显示 运费 / 支出 / 毛利
+- **记一趟**：点「记一趟」先建一条今天的空记录，直接进详情页边看边填
+- **详情页即编辑页**：
+  - 出车 / 回家日期点一下弹日历，选完立刻生效
+  - 分段点一下开弹窗改，弹窗里也能删
+  - 支出点一下开弹窗改，5 类 + 金额
+  - 页面上没有「保存这一趟」按钮，每个动作各自落库
+- 不填任何分段和支出就退出，这条空记录会自动清掉
 - 列表：日期区间、路线链（芜湖 → 长沙 → 常德 → …）、货物、运费、毛利、段数
-- 详情：金额拆解、分段明细、支出明细
-- 软删除（`deletedAt`），不做物理删除
+- 软删除整趟（`deletedAt`）；分段和支出是物理删除
 - 毛利口径：`毛利 = 运费 − 信息费 − 本趟支出`（详情页有文字说明）
 
 ## 关键设计约定
 
 1. **金额一律 `Long` 存「分」**，`Money` 值类做运算与格式化，全项目不出现 `Double` 金额。
 2. **资金流水只增不改**：`Receivable`（应收）与 `Payment`（回款）分开两张表，一笔运费可对应多条回款，回款不覆盖原金额。
-3. **保存必须在一个事务内**：主单 + 全部分段 + 全部支出，`database.withTransaction`。
+3. **按动作保存，不做「整趟大表单」**：改日期、存一段、存一笔各自是独立事务，只写自己那一行。「一次保存写三张表」的老做法已废弃——它会重排分段 id，还会连带删掉挂在分段上的欠款。
 4. **不做 destructive migration**：`AppDatabase.MIGRATIONS` 是空的，以后每升一版往里加，绝不调 `fallbackToDestructiveMigration()`。
 5. **利润只在一个地方算**：`ProfitCalculator`，纯函数，已有单元测试覆盖。
 6. **能推导的字段不存库**：行程状态 = `returnDate` 是否为空，见 `Trip.status`（只有 getter，Room 不视为列）。存一列就多一个会和事实矛盾的地方。
@@ -78,6 +80,12 @@ app/src/main/java/cn/yitang/tripbook/
 
 v2 之后：路线不再存在总单上，改由分段推导（`routeChain`）；欠款不再按货主汇总，改为按趟查看 + 一个总额。
 
+## 交互演进
+
+| 版本 | 变更 | 原因 |
+| --- | --- | --- |
+| v6 | 删除独立的「编辑页」，列表 / 详情两屏；详情页可改日期，分段与支出改成弹窗 | 原来「看的时候不能改、改的时候看不到账」，两个页面职责重叠；改一个运费要进编辑页再整体保存，太重 |
+
 ## 代码怎么读（建议顺序）
 
 按「数据从哪来 → 怎么存 → 怎么显示」读，不要一上来就看 Screen。
@@ -85,26 +93,25 @@ v2 之后：路线不再存在总单上，改由分段推导（`routeChain`）�
 | 顺序 | 文件 | 一句话 |
 | --- | --- | --- |
 | 1 | `core/Money.kt` | 金额为什么是 `Long` 的分，而不是 `Double` |
-| 2 | `data/local/entity/*.kt` | 7 张表的字段，`trips` 是主单，`trip_segments` 是分段 |
+| 2 | `data/local/entity/*.kt` | 5 张表的字段，`trips` 是主单，`trip_segments` 是分段 |
 | 3 | `data/local/model/TripWithDetails.kt` | 一趟 = 主单 + 分段 + 支出，`@Embedded` / `@Relation` |
-| 4 | `data/local/dao/TripDao.kt` | SQL 与 `Flow`，为什么删分段是「先删后插」 |
-| 5 | `data/repository/TripRepository.kt` | 一次保存写三张表，必须在一个事务里 |
+| 4 | `data/local/dao/TripDao.kt` | SQL 与 `Flow`，增删改各自只碰一行 |
+| 5 | `data/repository/TripRepository.kt` | 每个用户动作对应一个方法，删段要在同一事务里重排序号 |
 | 6 | `domain/ProfitCalculator.kt` | 全 App 唯一的利润口径，纯函数 |
 | 7 | `di/AppModule.kt` | 数据库与 DAO 怎么被造出来、为何必须单例 |
-| 8 | `ui/YiTangNavHost.kt` | 类型安全路由，`tripId` 如何自动进 `SavedStateHandle` |
-| 9 | `ui/trip/TripListViewModel.kt` | `Flow → map → stateIn` 的极简写法 |
+| 8 | `ui/YiTangNavHost.kt` | 只有两个路由，`tripId` 如何自动进 `SavedStateHandle` |
+| 9 | `ui/trip/TripListViewModel.kt` | `Flow → map → stateIn` 的极简写法，外加建空趟次 |
 | 10 | `ui/trip/TripUiModels.kt` | 实体 → 展示模型，界面只吃格式化好的字符串 |
-| 11 | `ui/trip/TripEditViewModel.kt` | 编辑页全部状态、本地 key、保存流程 |
-| 12 | `ui/trip/TripEditScreen.kt` | 一屏拆成几个私有 Composable，底部常驻 SaveBar |
-| 13 | `ui/trip/TripDetailScreen.kt` | 只读展示，数据来自同一个 `observeTrip` |
+| 11 | `ui/trip/TripDetailViewModel.kt` | 详情页全部状态：`observeTrip` + 弹窗临时状态的 `combine` |
+| 12 | `ui/trip/TripDetailScreen.kt` | 日期行、可点的分段/支出行、两个编辑弹窗 |
 
-### 一条数据从「点保存」到「列表刷新」的完整链路
+### 一条数据从「弹窗点保存」到「页面刷新」的完整链路
 
-1. `TripEditScreen` 调 `viewModel.save()`（界面不碰数据库）
-2. `TripEditViewModel.save()` 取 State 快照 → 校验 → 转成 `TripDraft`
-3. `TripRepository.save()` 在 `database.withTransaction {}` 内：写主单 → 清空并重插分段 → 清空并重插支出
-4. 事务提交，Room 感知到 `trips` / `trip_segments` 表变化，重新执行 `observeTrips()` 的 SQL
-5. `TripListViewModel` 的 `map` 重算 `TripListItem` → `StateFlow` 推新值 → 列表重组
+1. 弹窗点「保存」→ `TripDetailViewModel.saveSegmentDialog()`
+2. 校验（至少填了一样）→ 组装 `SegmentDraft` → `repository.saveSegment()`
+3. `TripRepository.saveSegment()` 在 `withTransaction` 内：新增就插一行，修改就先读出来再 copy 覆盖
+4. 事务提交，Room 感知 `trip_segments` 变化，重跑 `observeTrip(tripId)` 的 SQL
+5. `combine` 重新算 `TripMoney` → `StateFlow` 推新值 → 详情页重组，毛利数字立刻变
 
 这就是为什么全项目没有一个「刷新」按钮：界面是数据库的投影。
 
