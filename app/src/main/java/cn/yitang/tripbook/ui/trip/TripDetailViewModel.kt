@@ -12,6 +12,7 @@ import cn.yitang.tripbook.data.local.model.TripWithDetails
 import cn.yitang.tripbook.data.repository.ExpenseDraft
 import cn.yitang.tripbook.data.repository.SegmentDraft
 import cn.yitang.tripbook.data.repository.TripRepository
+import cn.yitang.tripbook.data.settings.MemoryStore
 import cn.yitang.tripbook.domain.ProfitCalculator
 import cn.yitang.tripbook.domain.TripMoney
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -53,10 +54,14 @@ data class ExpenseDialog(
     val error: String? = null
 )
 
-/** 只有弹窗和提示这一小块是「界面自己的临时状态」，其余都来自数据库 */
+/** 城市选择器当前在给哪个字段选 */
+enum class CityTarget { FROM, TO }
+
+/** 只有弹窗、城市选择和提示这一小块是「界面自己的临时状态」，其余都来自数据库 */
 private data class TransientState(
     val segmentDialog: SegmentDialog? = null,
     val expenseDialog: ExpenseDialog? = null,
+    val cityPickTarget: CityTarget? = null,
     val message: String? = null
 )
 
@@ -66,6 +71,12 @@ data class TripDetailUiState(
     val money: TripMoney? = null,
     val segmentDialog: SegmentDialog? = null,
     val expenseDialog: ExpenseDialog? = null,
+    /** 非空时显示城市选择器（盖在分段弹窗之上） */
+    val cityPickTarget: CityTarget? = null,
+    /** 最近用过的城市，最新的在最前 */
+    val recentCities: List<String> = emptyList(),
+    /** 最近装过的货物 */
+    val recentCargos: List<String> = emptyList(),
     val message: String? = null
 )
 
@@ -88,6 +99,7 @@ data class TripDetailUiState(
 @HiltViewModel
 class TripDetailViewModel @Inject constructor(
     private val repository: TripRepository,
+    private val memory: MemoryStore,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -96,12 +108,20 @@ class TripDetailViewModel @Inject constructor(
     private val transient = MutableStateFlow(TransientState())
 
     val state: StateFlow<TripDetailUiState> =
-        combine(repository.observeTrip(tripId), transient) { detail, extra ->
+        combine(
+            repository.observeTrip(tripId),
+            transient,
+            memory.recentCities,
+            memory.recentCargos
+        ) { detail, extra, cities, cargos ->
             if (detail == null) {
                 TripDetailUiState(
                     loading = false,
                     segmentDialog = extra.segmentDialog,
                     expenseDialog = extra.expenseDialog,
+                    cityPickTarget = extra.cityPickTarget,
+                    recentCities = cities,
+                    recentCargos = cargos,
                     message = extra.message
                 )
             } else {
@@ -115,6 +135,9 @@ class TripDetailViewModel @Inject constructor(
                     ),
                     segmentDialog = extra.segmentDialog,
                     expenseDialog = extra.expenseDialog,
+                    cityPickTarget = extra.cityPickTarget,
+                    recentCities = cities,
+                    recentCargos = cargos,
                     message = extra.message
                 )
             }
@@ -165,13 +188,14 @@ class TripDetailViewModel @Inject constructor(
                         fromPlace = segment.fromPlace,
                         toPlace = segment.toPlace,
                         cargoName = segment.cargoName,
+                        // editText()：整数元回填成 "8000" 而不是 "8000.00"
                         freightText = if (segment.freightCents > 0L) {
-                            Money(segment.freightCents).plain()
+                            Money(segment.freightCents).editText()
                         } else {
                             ""
                         },
                         infoFeeText = if (segment.infoFeeCents > 0L) {
-                            Money(segment.infoFeeCents).plain()
+                            Money(segment.infoFeeCents).editText()
                         } else {
                             ""
                         }
@@ -195,6 +219,33 @@ class TripDetailViewModel @Inject constructor(
 
     fun closeSegmentDialog() = updateTransient { it.copy(segmentDialog = null) }
 
+    // ---------- 城市选择器 ----------
+
+    /** 打开城市选择，记住这次是要填「从哪装」还是「到哪卸」 */
+    fun openCityPicker(target: CityTarget) = updateTransient { it.copy(cityPickTarget = target) }
+
+    fun closeCityPicker() = updateTransient { it.copy(cityPickTarget = null) }
+
+    fun onCityPicked(city: String) {
+        val target = transient.value.cityPickTarget ?: return
+        updateTransient { current ->
+            val dialog = current.segmentDialog
+            if (dialog == null) {
+                current.copy(cityPickTarget = null)
+            } else {
+                current.copy(
+                    cityPickTarget = null,
+                    segmentDialog = when (target) {
+                        CityTarget.FROM -> dialog.copy(fromPlace = city, error = null)
+                        CityTarget.TO -> dialog.copy(toPlace = city, error = null)
+                    }
+                )
+            }
+        }
+        // 选了就记下来，下次出现在「常用」里。写 DataStore 不阻塞界面
+        viewModelScope.launch { memory.rememberCity(city) }
+    }
+
     fun saveSegmentDialog() {
         val dialog = transient.value.segmentDialog ?: return
         val draft = SegmentDraft(
@@ -211,7 +262,15 @@ class TripDetailViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatching { repository.saveSegment(tripId, dialog.segmentId, draft) }
-                .onSuccess { closeSegmentDialog() }
+                .onSuccess {
+                    closeSegmentDialog()
+                    // 存成功了才记，免得把输错的货物记成常用
+                    viewModelScope.launch {
+                        memory.rememberCity(draft.fromPlace)
+                        memory.rememberCity(draft.toPlace)
+                        memory.rememberCargo(draft.cargoName)
+                    }
+                }
                 .onFailure { e ->
                     updateSegmentDialog { it.copy(error = e.message ?: "保存失败") }
                 }
@@ -239,7 +298,7 @@ class TripDetailViewModel @Inject constructor(
                         expenseId = expense.id,
                         category = expense.category,
                         amountText = if (expense.amountCents > 0L) {
-                            Money(expense.amountCents).plain()
+                            Money(expense.amountCents).editText()
                         } else {
                             ""
                         }

@@ -47,20 +47,36 @@ value class Money(val cents: Long) : Comparable<Money> {
     val isNegative: Boolean get() = cents < 0L
 
     /**
-     * 纯数字展示："1,234.56"
-     * 手写而不是用 BigDecimal.toString()，是为了控制千分位和两位小数。
+     * 纯数字展示："1,234.56"，整数元不显示小数（"13,000" 而不是 "13,000.00"）。
+     * 手写而不是用 BigDecimal.toString()，是为了控制千分位和小数位数。
+     *
+     * 【为什么整数不补 .00】
+     * 运费、油费绝大多数是整数，一律补两位小数会让满屏都是 ".00"，
+     * 数字本身反而看不清。只有真有角分时才显示小数。
      */
     fun plain(): String {
         val negative = cents < 0
         // 取绝对值自己算，避免 Long.MIN_VALUE 取反溢出的边界问题（这里数据量不会碰到）
         val abs = if (negative) -cents else cents
+        val yuan = abs / 100
+        val fen = abs % 100
         return buildString {
             if (negative) append('-')
-            append(String.format(Locale.CHINA, "%,d", abs / 100))   // 整数部分 + 千分位
-            append('.')
-            append(String.format(Locale.CHINA, "%02d", abs % 100))  // 小数部分补零，5 分 → .05
+            append(String.format(Locale.CHINA, "%,d", yuan))   // 整数部分 + 千分位
+            when {
+                fen == 0L -> Unit                                 // 整元：不显示小数点
+                fen % 10 == 0L -> append('.').append(fen / 10)    // 12.5 元
+                else -> append('.').append(String.format(Locale.CHINA, "%02d", fen))  // 12.35
+            }
         }
     }
+
+    /**
+     * 回填输入框用："13000" / "12.5"。
+     * 和 plain() 的区别只有一条：去掉千分位逗号，
+     * 否则用户点进输入框看到 "13,000" 会以为那个逗号也得自己敲。
+     */
+    fun editText(): String = plain().replace(",", "")
 
     /** 带货币符号："¥1,234.56"；负数显示成 "-¥1,234.56" 而不是 "¥-1,234.56" */
     fun symbol(): String = if (isNegative) "-¥" + Money(-cents).plain() else "¥" + plain()
