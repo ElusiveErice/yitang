@@ -11,6 +11,3 @@ gradlew text eol=lf
 *.jpg binary
 *.webp binary
 *.db binary
-
-# Gradle wrapper 的 jar 是项目的一部分，必须提交
-!gradle/wrapper/gradle-wrapper.jar
