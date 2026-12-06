@@ -73,6 +73,7 @@ import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.ExpenseCategory
 import cn.yitang.tripbook.data.local.entity.TripSegment
 import cn.yitang.tripbook.data.regions.CityNode
+import cn.yitang.tripbook.data.regions.Frequent
 import cn.yitang.tripbook.data.regions.ProvinceNode
 import cn.yitang.tripbook.data.regions.searchRegions
 import cn.yitang.tripbook.ui.theme.Green700
@@ -932,20 +933,6 @@ private fun CityPickerDialog(
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // 常用：不搜索、还在第一级时才显示，避免和下钻列表抢位置
-                if (recent.isNotEmpty() && keyword.isEmpty() && province == null) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        // 常用最多显示 8 个，剩下的靠搜索
-                        recent.take(8).forEach { name ->
-                            FilterChip(
-                                selected = false,
-                                onClick = { onPick(name) },
-                                label = { Text(name) }
-                            )
-                        }
-                    }
-                }
-
                 DialogField(
                     value = query,
                     onValueChange = { query = it },
@@ -982,7 +969,7 @@ private fun CityPickerDialog(
                     }
                 }
 
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
                     when {
                         regions.isEmpty() -> item { CityRow("正在加载地名…", null, {}) }
 
@@ -1027,6 +1014,18 @@ private fun CityPickerDialog(
                         }
 
                         else -> {
+                            // 第一屏三块：最近用过的、常跑地区、全部省份
+                            if (recent.isNotEmpty()) {
+                                item(key = "recent") {
+                                    ChipBlock(title = "最近", names = recent.take(8), onPick = onPick)
+                                }
+                            }
+                            item(key = "frequent") {
+                                FrequentBlock(onPick = onPick)
+                            }
+                            item(key = "all-label") {
+                                GroupTitle("全部省份")
+                            }
                             items(count = regions.size, key = { "prov-${regions[it].name}" }) { index ->
                                 val node = regions[index]
                                 CityRow(node.name, null) { provinceName = node.name }
@@ -1039,6 +1038,65 @@ private fun CityPickerDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
         }
+    )
+}
+
+/** 一组小标题 + chip，第一屏的「最近」用这个 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChipBlock(title: String, names: List<String>, onPick: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        GroupTitle(title)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            names.forEach { name ->
+                FilterChip(
+                    selected = false,
+                    onClick = { onPick(name) },
+                    label = { Text(name) }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 常跑地区：皖南 / 湖南 / 江西，直接摆出来，不用先进省再找。
+ *
+ * 这三块是写死在 `Frequent` 里的（见那个文件的注释）：
+ * 新手机第一次打开也该有得点，不能等用了几趟才「学」出来。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FrequentBlock(onPick: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        GroupTitle("常去")
+        Frequent.groups.forEach { group ->
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = group.label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    group.cities.forEach { city ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onPick(city) },
+                            label = { Text(city) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 
