@@ -1,0 +1,25 @@
+# 构建产物（app/build、根 build 都忽略）
+build/
+.gradle/
+.kotlin/
+
+# 本机配置，别人 clone 后要自己生成
+local.properties
+
+# Android Studio / IDEA
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+
+# 原生构建中间件
+.externalNativeBuild/
+.cxx/
+
+# 性能与崩溃堆栈
+*.hprof
+captures/

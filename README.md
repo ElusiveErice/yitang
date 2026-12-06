@@ -1,0 +1,129 @@
+# 一趟 · 货车账本
+
+给长途货车司机用的记账 App。核心模型不是普通账本，而是「跑一趟算一趟」：
+
+> **一趟** = 从出车离家到回家，中间可以有多段装卸、多笔运费、几段放空，整体合成一条行程，内部拆成多条分段。
+>
+> 例：芜湖 → 长沙（大米）→ 常德（放空）→ 马鞍山（棉花）→ 芜湖（放空），是**一趟**。
+
+---
+
+## 技术栈
+
+| 项 | 选型 |
+| --- | --- |
+| 语言 / UI | Kotlin 2.0.21 + Jetpack Compose + Material 3 |
+| 构建 | AGP 8.7.3 + Gradle 8.13 + Gradle KTS + version catalog |
+| SDK | compileSdk / targetSdk 35，minSdk 26 |
+| 数据库 | Room 2.6.1（KSP），Flow 驱动，schema 已导出到 `app/schemas` |
+| DI | Hilt 2.52（KSP） |
+| 导航 | Navigation Compose 2.8.4，type-safe `@Serializable` 路由 |
+| 序列化 | kotlinx.serialization 1.7.3 |
+
+## 目录结构
+
+```
+app/src/main/java/cn/yitang/tripbook/
+├── core/                 Money（Long 存分）、日期格式化
+├── data/
+│   ├── local/            Room：entity / dao / model / Converters / AppDatabase
+│   └── repository/       TripRepository（一趟的读写全在事务里）
+├── domain/               ProfitCalculator（唯一的利润口径，纯函数）
+├── di/                   AppModule
+└── ui/
+    ├── MainActivity.kt   YiTangNavHost.kt
+    ├── theme/
+    └── trip/             列表 / 编辑 / 详情 三屏 + 对应 ViewModel
+```
+
+## 已实现（V1）
+
+- 记一趟：出车日期、回家日期（填了就算这趟结束）
+- 多分段录入：任意加段，每段独立货物、运费、信息费；放空的段运费留空即可
+- 本趟支出：加油 / 维修 / 过路费 / 装卸费 / 罚款（五类）
+- 实时合计：底部常驻显示 运费 / 支出 / 毛利
+- 列表：日期区间、路线链（芜湖 → 长沙 → 常德 → …）、货物、运费、毛利、段数
+- 详情：金额拆解、分段明细、支出明细
+- 软删除（`deletedAt`），不做物理删除
+- 毛利口径：`毛利 = 运费 − 信息费 − 本趟支出`（详情页有文字说明）
+
+## 关键设计约定
+
+1. **金额一律 `Long` 存「分」**，`Money` 值类做运算与格式化，全项目不出现 `Double` 金额。
+2. **资金流水只增不改**：`Receivable`（应收）与 `Payment`（回款）分开两张表，一笔运费可对应多条回款，回款不覆盖原金额。
+3. **保存必须在一个事务内**：主单 + 全部分段 + 全部支出，`database.withTransaction`。
+4. **不做 destructive migration**：`AppDatabase.MIGRATIONS` 是空的，以后每升一版往里加，绝不调 `fallbackToDestructiveMigration()`。
+5. **利润只在一个地方算**：`ProfitCalculator`，纯函数，已有单元测试覆盖。
+6. **能推导的字段不存库**：行程状态 = `returnDate` 是否为空，见 `Trip.status`（只有 getter，Room 不视为列）。存一列就多一个会和事实矛盾的地方。
+
+## 数据库表
+
+| 表 | 说明 |
+| --- | --- |
+| `trips` | 行程总单（一趟） |
+| `trip_segments` | 分段，`tripId` 外键 + `sortIndex` 排序 |
+| `expenses` | 支出流水，挂整趟，`segmentId` 预留按段归属 |
+| `receivables` | 应收运费 |
+| `payments` | 回款流水 |
+
+## 数据结构演进
+
+| 版本 | 变更 | 迁移 |
+| --- | --- | --- |
+| v1 | 初始：7 张表，含车辆档案与货主 | — |
+| v2 | 去掉 `trucks`、`cargo_owners` 两张表；`trips` 删 `startPlace`/`endPlace`/`plateNo`/`driverName`；`trip_segments` 与 `receivables` 删货主字段；支出 9 类归并为 5 类 | `MIGRATION_1_2`：临时表备份 → 子表到父表依次删除 → 按新结构重建 → 数据灌回 |
+| v3 | 去掉全部备注字段：`trips` / `trip_segments` / `expenses` / `payments` 各删 `remark` | `MIGRATION_2_3`：同套路重建五张表 |
+| v4 | `trips` 删 `status` 列（连带 `index_trips_status`）：在途/已结束改由 `returnDate` 推导 | `MIGRATION_3_4`：重建五张表，status 直接丢弃 |
+| v5 | `trip_segments` 删 `emptyRun`：「空驶」不再是一个字段，放空的段把运费留空即可 | `MIGRATION_4_5`：只重建 `trip_segments` → `receivables` → `payments` 三张，`trips`/`expenses` 不动 |
+
+v2 之后：路线不再存在总单上，改由分段推导（`routeChain`）；欠款不再按货主汇总，改为按趟查看 + 一个总额。
+
+## 代码怎么读（建议顺序）
+
+按「数据从哪来 → 怎么存 → 怎么显示」读，不要一上来就看 Screen。
+
+| 顺序 | 文件 | 一句话 |
+| --- | --- | --- |
+| 1 | `core/Money.kt` | 金额为什么是 `Long` 的分，而不是 `Double` |
+| 2 | `data/local/entity/*.kt` | 7 张表的字段，`trips` 是主单，`trip_segments` 是分段 |
+| 3 | `data/local/model/TripWithDetails.kt` | 一趟 = 主单 + 分段 + 支出，`@Embedded` / `@Relation` |
+| 4 | `data/local/dao/TripDao.kt` | SQL 与 `Flow`，为什么删分段是「先删后插」 |
+| 5 | `data/repository/TripRepository.kt` | 一次保存写三张表，必须在一个事务里 |
+| 6 | `domain/ProfitCalculator.kt` | 全 App 唯一的利润口径，纯函数 |
+| 7 | `di/AppModule.kt` | 数据库与 DAO 怎么被造出来、为何必须单例 |
+| 8 | `ui/YiTangNavHost.kt` | 类型安全路由，`tripId` 如何自动进 `SavedStateHandle` |
+| 9 | `ui/trip/TripListViewModel.kt` | `Flow → map → stateIn` 的极简写法 |
+| 10 | `ui/trip/TripUiModels.kt` | 实体 → 展示模型，界面只吃格式化好的字符串 |
+| 11 | `ui/trip/TripEditViewModel.kt` | 编辑页全部状态、本地 key、保存流程 |
+| 12 | `ui/trip/TripEditScreen.kt` | 一屏拆成几个私有 Composable，底部常驻 SaveBar |
+| 13 | `ui/trip/TripDetailScreen.kt` | 只读展示，数据来自同一个 `observeTrip` |
+
+### 一条数据从「点保存」到「列表刷新」的完整链路
+
+1. `TripEditScreen` 调 `viewModel.save()`（界面不碰数据库）
+2. `TripEditViewModel.save()` 取 State 快照 → 校验 → 转成 `TripDraft`
+3. `TripRepository.save()` 在 `database.withTransaction {}` 内：写主单 → 清空并重插分段 → 清空并重插支出
+4. 事务提交，Room 感知到 `trips` / `trip_segments` 表变化，重新执行 `observeTrips()` 的 SQL
+5. `TripListViewModel` 的 `map` 重算 `TripListItem` → `StateFlow` 推新值 → 列表重组
+
+这就是为什么全项目没有一个「刷新」按钮：界面是数据库的投影。
+
+## 构建
+
+本机 JAVA_HOME 指向的是 JDK 8，直接跑 Gradle 会失败，用 JDK 17+ 或 Android Studio 自带的 JBR：
+
+```powershell
+$env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
+.\gradlew.bat :app:assembleDebug        # 产物 app/build/outputs/apk/debug/app-debug.apk
+.\gradlew.bat :app:testDebugUnitTest    # 利润计算单测
+```
+
+Android Studio 打开本目录即可（Studio 自带 JBR，不受系统 JAVA_HOME 影响）。
+
+## 下一步（按此顺序做）
+
+- **M3** 应收 / 回款：分段保存时生成应收，回款记录单独追加，未结清总额 + 按趟查看
+- **M4** 车辆档案与保养提醒、里程油耗统计
+- **M5** 备份导出（SAF 存 CSV/JSON）+ 小票拍照（系统相机 + FileProvider）
+
+> v2 起不再有车辆档案：只有一辆车，车牌固定，以后真需要就放到「设置」里存一次常量，不再每趟录入。

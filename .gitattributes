@@ -1,0 +1,16 @@
+# 仓库里统一存 LF，Windows 工作区自动转 CRLF，避免整文件 diff
+* text=auto
+
+# 脚本必须保持 LF，否则 clone 到 Linux/Mac 上跑不起来
+*.sh text eol=lf
+gradlew text eol=lf
+
+# 二进制，不做换行转换
+*.jar binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.db binary
+
+# Gradle wrapper 的 jar 是项目的一部分，必须提交
+!gradle/wrapper/gradle-wrapper.jar
