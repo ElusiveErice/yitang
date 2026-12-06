@@ -9,6 +9,8 @@ import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.ExpenseCategory
 import cn.yitang.tripbook.data.local.entity.TripSegment
 import cn.yitang.tripbook.data.local.model.TripWithDetails
+import cn.yitang.tripbook.data.regions.ProvinceNode
+import cn.yitang.tripbook.data.regions.RegionStore
 import cn.yitang.tripbook.data.repository.ExpenseDraft
 import cn.yitang.tripbook.data.repository.SegmentDraft
 import cn.yitang.tripbook.data.repository.TripRepository
@@ -75,8 +77,10 @@ data class TripDetailUiState(
     val cityPickTarget: CityTarget? = null,
     /** 最近用过的城市，最新的在最前 */
     val recentCities: List<String> = emptyList(),
-    /** 最近装过的货物 */
+    /** 装得最多的货物，次数从多到少 */
     val recentCargos: List<String> = emptyList(),
+    /** 内置地名树；首次读 assets 需要几十毫秒，期间为空列表 */
+    val regions: List<ProvinceNode> = emptyList(),
     val message: String? = null
 )
 
@@ -100,6 +104,7 @@ data class TripDetailUiState(
 class TripDetailViewModel @Inject constructor(
     private val repository: TripRepository,
     private val memory: MemoryStore,
+    regions: RegionStore,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -112,8 +117,9 @@ class TripDetailViewModel @Inject constructor(
             repository.observeTrip(tripId),
             transient,
             memory.recentCities,
-            memory.recentCargos
-        ) { detail, extra, cities, cargos ->
+            memory.recentCargos,
+            regions.tree
+        ) { detail, extra, cities, cargos, tree ->
             if (detail == null) {
                 TripDetailUiState(
                     loading = false,
@@ -122,6 +128,7 @@ class TripDetailViewModel @Inject constructor(
                     cityPickTarget = extra.cityPickTarget,
                     recentCities = cities,
                     recentCargos = cargos,
+                    regions = tree,
                     message = extra.message
                 )
             } else {
@@ -138,6 +145,7 @@ class TripDetailViewModel @Inject constructor(
                     cityPickTarget = extra.cityPickTarget,
                     recentCities = cities,
                     recentCargos = cargos,
+                    regions = tree,
                     message = extra.message
                 )
             }
@@ -277,12 +285,10 @@ class TripDetailViewModel @Inject constructor(
         }
     }
 
-    fun deleteSegmentInDialog() {
-        val segmentId = transient.value.segmentDialog?.segmentId ?: return
+    fun deleteSegment(segmentId: Long) {
         viewModelScope.launch {
             runCatching { repository.deleteSegment(tripId, segmentId) }
-                .onSuccess { closeSegmentDialog() }
-                .onFailure { e -> updateSegmentDialog { it.copy(error = e.message ?: "删除失败") } }
+                .onFailure { showMessage(it.message ?: "删除失败") }
         }
     }
 
@@ -343,12 +349,10 @@ class TripDetailViewModel @Inject constructor(
         }
     }
 
-    fun deleteExpenseInDialog() {
-        val expenseId = transient.value.expenseDialog?.expenseId ?: return
+    fun deleteExpense(expenseId: Long) {
         viewModelScope.launch {
             runCatching { repository.deleteExpense(expenseId) }
-                .onSuccess { closeExpenseDialog() }
-                .onFailure { e -> updateExpenseDialog { it.copy(error = e.message ?: "删除失败") } }
+                .onFailure { showMessage(it.message ?: "删除失败") }
         }
     }
 

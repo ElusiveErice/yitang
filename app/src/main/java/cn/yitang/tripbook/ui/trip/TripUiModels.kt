@@ -1,10 +1,31 @@
 package cn.yitang.tripbook.ui.trip
 
 import cn.yitang.tripbook.core.cnShort
-import cn.yitang.tripbook.data.local.entity.TripSegment
 import cn.yitang.tripbook.data.local.entity.TripStatus
 import cn.yitang.tripbook.data.local.model.TripWithDetails
 import cn.yitang.tripbook.domain.ProfitCalculator
+
+/**
+ * 列表卡片里的一行分段。
+ *
+ * 【为什么要有这个模型，而不是直接拿 TripSegment】
+ * 卡片上要的是「芜湖 → 长沙」「棉花」「¥8,000」这种成品字符串，
+ * 而实体里是 Long 的分和可能为空的地名。
+ * 转换放在 ViewModel 侧做，卡片只管排版。
+ *
+ * 【received 为什么现在一直是 null】
+ * 后面要接「运费收到了没」：`receivables` 表已经建好，还没做录回款的界面。
+ * 这里先把位置留出来，界面按三态处理（null = 不显示、true = 已收、false = 未收），
+ * 以后接上数据只要改 `toListItem()` 一处。
+ */
+data class TripSegmentLine(
+    val from: String,
+    val to: String,
+    val cargo: String,
+    /** 没运费的段是空串，界面上就不显示金额 */
+    val freightText: String,
+    val received: Boolean? = null
+)
 
 /**
  * 列表卡片专用的展示模型（UI Model）。
@@ -16,20 +37,18 @@ import cn.yitang.tripbook.domain.ProfitCalculator
  *
  * 这里的做法是把「算 + 格式化」全部在 ViewModel 侧做完，
  * 到 Composable 手里只剩**已经可以直接 Text() 的字符串**和几个布尔开关。
- * 好处：界面代码极简；格式化逻辑有 bug 只需要看这一个文件。
- * 代价：UI Model 字段偏多。这是有意为之的取舍。
  */
 data class TripListItem(
     val id: Long,
-    val dateText: String,        // "12-05 — 12-07"
-    val chainText: String,       // "芜湖 → 长沙 → 常德 → 马鞍山"
-    val goodsText: String,       // "大米 · 棉花"
-    val freightText: String,     // "8,600.00"，不带 ¥，符号由界面决定
-    val profitText: String,      // "3,240.00"
-    val profitNegative: Boolean, // 亏钱时界面标红
+    val dateText: String,        // "12-02 — 12-04"
     val statusText: String,      // "在途" / "已结束"
-    val running: Boolean,        // 在途时显示小圆点
-    val segmentText: String      // "4 段"
+    val running: Boolean,        // 在途时显示高亮色标签
+    /** 一趟里每一段单独一行，卡片按段展示 */
+    val segments: List<TripSegmentLine>,
+    val freightText: String,     // "13,000"，不带 ¥，符号由界面决定
+    val profitText: String,      // "11,700"
+    val profitNegative: Boolean, // 亏钱时界面标红
+    val segmentText: String      // "2 段"
 )
 
 /**
@@ -49,47 +68,29 @@ fun TripWithDetails.toListItem(): TripListItem {
         trip.returnDate?.let { append(" — ").append(it.cnShort()) }
     }
 
-    // 只挑填了货名的段，放空的段本来就没货名
-    val goods = segments
-        .filter { it.cargoName.isNotBlank() }
-        .joinToString(" · ") { it.cargoName }
-
-    // v5 起不再统计空驶段数，只报总段数
-    val segmentText = "${segments.size} 段"
+    val lines = segments.map { segment ->
+        TripSegmentLine(
+            from = segment.fromPlace.ifBlank { "—" },
+            to = segment.toPlace.ifBlank { "—" },
+            cargo = segment.cargoName,
+            freightText = if (segment.freightCents > 0L) {
+                cn.yitang.tripbook.core.Money(segment.freightCents).plain()
+            } else {
+                ""
+            }
+        )
+    }
 
     return TripListItem(
         id = trip.id,
         dateText = dateText,
-        chainText = routeChain(segments),
-        goodsText = goods,
+        statusText = trip.status.label,
+        running = trip.status == TripStatus.RUNNING,
+        segments = lines,
         freightText = money.freight.plain(),
         profitText = money.grossProfit.plain(),
         profitNegative = money.grossProfit.isNegative,
-        statusText = trip.status.label,
-        running = trip.status == TripStatus.RUNNING,
-        segmentText = segmentText
+        // v5 起不再统计空驶段数，只报总段数
+        segmentText = "${segments.size} 段"
     )
-}
-
-/**
- * 把分段拼成一条路线串：芜湖 → 长沙 → 常德 → 马鞍山 → 芜湖
- *
- * 【去重逻辑】
- * 第 1 段是「芜湖→长沙」，第 2 段是「长沙→常德」，
- * 如果老老实实每段都拼两边，会变成「芜湖 → 长沙 → 长沙 → 常德」。
- * 所以只有当新地点和 places 里最后一个不同时才加入。
- *
- * 【为什么这函数是顶层函数而不是 TripWithDetails 的方法】
- * 它只需要 List<TripSegment>，不需要整趟数据。
- * 这样详情页、编辑页预览都能直接复用。
- */
-fun routeChain(segments: List<TripSegment>): String {
-    val places = mutableListOf<String>()
-    for (segment in segments) {
-        val from = segment.fromPlace.trim()
-        val to = segment.toPlace.trim()
-        if (from.isNotEmpty() && places.lastOrNull() != from) places.add(from)
-        if (to.isNotEmpty() && places.lastOrNull() != to) places.add(to)
-    }
-    return if (places.isEmpty()) "未填路线" else places.joinToString(" → ")
 }

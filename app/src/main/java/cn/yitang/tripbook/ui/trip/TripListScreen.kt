@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -97,6 +98,17 @@ fun TripListScreen(
     }
 }
 
+/**
+ * 一趟的卡片。
+ *
+ * ============ 为什么按段铺开，而不是一行路线串 ============
+ * 原来是一行「芜湖 → 长沙 → 常德 → 马鞍山」，几趟连起来看全是箭头，看不出哪段拉了多少。
+ * 现在每段一行：左边序号，中间路线 + 货物，右边这一段的运费。
+ * 好处有两个：
+ *   1. 一眼能数出这趟跑了几段、每段挣多少；
+ *   2. 运费要不要得回来是按段算的（一车一结），行尾已经留好了位置，
+ *      接上 `receivables` 就能在每段后面显示「已收 / 未收」。
+ */
 @Composable
 private fun TripCard(
     item: TripListItem,
@@ -112,11 +124,12 @@ private fun TripCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         shape = RoundedCornerShape(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.padding(vertical = 12.dp)) {
+            // 头部：日期 + 状态
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = item.dateText,
                     style = MaterialTheme.typography.titleSmall
@@ -125,26 +138,34 @@ private fun TripCard(
                 StatusTag(text = item.statusText, running = item.running)
             }
 
-            Text(
-                text = item.chainText,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            Spacer(modifier = Modifier.height(6.dp))
 
-            if (item.goodsText.isNotEmpty()) {
+            // 中间：一段一行
+            if (item.segments.isEmpty()) {
                 Text(
-                    text = item.goodsText,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "还没填分段",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
+            } else {
+                item.segments.forEachIndexed { index, line ->
+                    SegmentLineRow(index = index, line = line)
+                }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
 
-            Row(verticalAlignment = Alignment.Bottom) {
+            // 底部：合计
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
                 MoneyColumn(
                     label = "运费",
                     value = "¥" + item.freightText,
@@ -163,6 +184,84 @@ private fun TripCard(
                 )
             }
         }
+    }
+}
+
+/**
+ * 卡片里的一段。
+ *
+ * 行尾的 `received` 是给「运费收到没」留的：
+ * 现在是 null，什么都不画；接上数据后是 true 画「已收」、false 画「未收」。
+ */
+@Composable
+private fun SegmentLineRow(index: Int, line: TripSegmentLine) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // 序号用主题蓝，和右侧数字拉开层次
+        Text(
+            text = "${index + 1}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.width(18.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "${line.from} → ${line.to}",
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (line.cargo.isNotBlank()) {
+                Text(
+                    text = line.cargo,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (line.freightText.isNotEmpty()) {
+            Text(
+                text = "¥" + line.freightText,
+                style = MaterialTheme.typography.titleSmall
+            )
+        }
+        if (line.received != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            ReceivedTag(received = line.received)
+        }
+    }
+}
+
+/** 「已收 / 未收」小标签，等 receivables 接上后才会显示 */
+@Composable
+private fun ReceivedTag(received: Boolean) {
+    Box(
+        modifier = Modifier
+            .background(
+                color = if (received) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                shape = RoundedCornerShape(6.dp)
+            )
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = if (received) "已收" else "未收",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (received) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
     }
 }
 
@@ -235,7 +334,6 @@ private fun EmptyTrips(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }

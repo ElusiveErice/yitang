@@ -33,12 +33,16 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -63,12 +67,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import cn.yitang.tripbook.core.Cities
 import cn.yitang.tripbook.core.Money
 import cn.yitang.tripbook.core.cnFull
 import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.ExpenseCategory
 import cn.yitang.tripbook.data.local.entity.TripSegment
+import cn.yitang.tripbook.data.regions.CityNode
+import cn.yitang.tripbook.data.regions.ProvinceNode
+import cn.yitang.tripbook.data.regions.searchRegions
 import cn.yitang.tripbook.ui.theme.Green700
 import cn.yitang.tripbook.ui.theme.Red700
 import java.time.LocalDate
@@ -84,15 +90,19 @@ import java.time.LocalDate
  *   └── LazyColumn
  *       ├── 日期卡      出发 / 回家两行，点一下弹系统日历，选完立刻落库
  *       ├── 账目卡      运费 / 信息费 / 支出 / 毛利
- *       ├── 运输分段    每一段可点 → 弹窗改；标题行右边「加一段」
- *       ├── 本趟支出    每一笔可点 → 弹窗改；标题行右边「记一笔」
+ *       ├── 运输分段    点一行 → 弹窗改；行尾垃圾桶 → 直接删
+ *       ├── 本趟支出    点一行 → 弹窗改；行尾垃圾桶 → 直接删
  *       └── 删除这一趟
  *
  * ============ 为什么要「即时保存」，没有底部保存按钮 ============
  * 用户是司机，通常站在车边、加油站、卸货点，一次只干一件事：
  * 要么改个日期，要么补一段运费，要么记一笔加油。
  * 所以每个动作都是「弹出来 → 填 → 保存」，保存完立即生效。
- * 没有「整趟编辑中」这个状态，也就不需要「放弃修改」。
+ *
+ * ============ 为什么删除放在行上，不在弹窗里 ============
+ * 弹窗是「改内容」的地方，删除是「不要这条」的动作。
+ * 想删的时候要先点开、再滚到底找删除按钮，多两步还没找着；
+ * 放在行尾，一眼就知道这条能删。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,8 +115,9 @@ fun TripDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var askDeleteTrip by remember { mutableStateOf(false) }
-    var askDeleteSegment by remember { mutableStateOf(false) }
-    var askDeleteExpense by remember { mutableStateOf(false) }
+    // 非空表示「正在确认删除这一条」，存 id 而不是布尔值，确认时才知道删哪条
+    var askDeleteSegmentId by remember { mutableStateOf<Long?>(null) }
+    var askDeleteExpenseId by remember { mutableStateOf<Long?>(null) }
 
     // 一次性提示：显示完立刻清空，否则同样的错误第二次不会再弹
     LaunchedEffect(state.message) {
@@ -166,7 +177,6 @@ fun TripDetailScreen(
                         DateCard(
                             departDate = detail.trip.departDate,
                             returnDate = detail.trip.returnDate,
-                            statusLabel = detail.trip.status.label,
                             onDepartPick = viewModel::onDepartDateChange,
                             onReturnPick = viewModel::onReturnDateChange
                         )
@@ -179,8 +189,7 @@ fun TripDetailScreen(
                                 infoFeeText = money.infoFee.symbol(),
                                 costText = money.directCost.symbol(),
                                 profitText = money.grossProfit.symbol(),
-                                profitNegative = money.grossProfit.isNegative,
-                                segmentText = "共 ${money.segmentCount} 段"
+                                profitNegative = money.grossProfit.isNegative
                             )
                         }
                     }
@@ -188,14 +197,13 @@ fun TripDetailScreen(
                     item {
                         SectionHeader(
                             title = "运输分段",
-                            hint = if (segments.isEmpty()) "还没填，从哪装到哪卸各记一段" else "点某一段可以改",
                             actionText = "加一段",
                             onAction = { viewModel.openSegmentDialog(null) }
                         )
                     }
 
                     if (segments.isEmpty()) {
-                        item { EmptyHint("这一趟还没填分段") }
+                        item { EmptyHint("还没填分段") }
                     } else {
                         /**
                          * key 必须带前缀：分段和支出在同一个 LazyColumn 里，
@@ -206,10 +214,12 @@ fun TripDetailScreen(
                             count = segments.size,
                             key = { index -> "seg-${segments[index].id}" }
                         ) { index ->
+                            val segment = segments[index]
                             SegmentRowView(
                                 index = index,
-                                segment = segments[index],
-                                onClick = { viewModel.openSegmentDialog(segments[index]) }
+                                segment = segment,
+                                onClick = { viewModel.openSegmentDialog(segment) },
+                                onDelete = { askDeleteSegmentId = segment.id }
                             )
                         }
                     }
@@ -217,7 +227,6 @@ fun TripDetailScreen(
                     item {
                         SectionHeader(
                             title = "本趟支出",
-                            hint = if (detail.expenses.isEmpty()) "加油、维修、过路费、装卸费、罚款" else "点某一笔可以改",
                             actionText = "记一笔",
                             onAction = { viewModel.openExpenseDialog(null) }
                         )
@@ -230,9 +239,11 @@ fun TripDetailScreen(
                             count = detail.expenses.size,
                             key = { index -> "exp-${detail.expenses[index].id}" }
                         ) { index ->
+                            val expense = detail.expenses[index]
                             ExpenseRowView(
-                                expense = detail.expenses[index],
-                                onClick = { viewModel.openExpenseDialog(detail.expenses[index]) }
+                                expense = expense,
+                                onClick = { viewModel.openExpenseDialog(expense) },
+                                onDelete = { askDeleteExpenseId = expense.id }
                             )
                         }
                     }
@@ -254,6 +265,7 @@ fun TripDetailScreen(
     if (cityTarget != null) {
         CityPickerDialog(
             title = if (cityTarget == CityTarget.FROM) "从哪里装货" else "卸到哪里",
+            regions = state.regions,
             recent = state.recentCities,
             onPick = viewModel::onCityPicked,
             onDismiss = viewModel::closeCityPicker
@@ -262,27 +274,26 @@ fun TripDetailScreen(
         state.segmentDialog?.let { dialog ->
             SegmentDialogContent(
                 dialog = dialog,
-                recentCargos = state.recentCargos,
+                cargoOptions = state.recentCargos,
                 onChange = viewModel::updateSegmentDialog,
                 onFreightChange = viewModel::onSegmentFreightChange,
                 onInfoFeeChange = viewModel::onSegmentInfoFeeChange,
                 onOpenCityPicker = viewModel::openCityPicker,
                 onSave = viewModel::saveSegmentDialog,
-                onDismiss = viewModel::closeSegmentDialog,
-                onAskDelete = { askDeleteSegment = true }
+                onDismiss = viewModel::closeSegmentDialog
             )
         }
     }
 
-    if (askDeleteSegment) {
+    askDeleteSegmentId?.let { id ->
         ConfirmDialog(
             title = "删掉这一段？",
-            text = "这一段的路线、货物、运费都会一起删掉，没法恢复。",
+            text = "删掉后没法恢复。",
             onConfirm = {
-                askDeleteSegment = false
-                viewModel.deleteSegmentInDialog()
+                askDeleteSegmentId = null
+                viewModel.deleteSegment(id)
             },
-            onDismiss = { askDeleteSegment = false }
+            onDismiss = { askDeleteSegmentId = null }
         )
     }
 
@@ -292,20 +303,19 @@ fun TripDetailScreen(
             onChange = viewModel::updateExpenseDialog,
             onAmountChange = viewModel::onExpenseAmountChange,
             onSave = viewModel::saveExpenseDialog,
-            onDismiss = viewModel::closeExpenseDialog,
-            onAskDelete = { askDeleteExpense = true }
+            onDismiss = viewModel::closeExpenseDialog
         )
     }
 
-    if (askDeleteExpense) {
+    askDeleteExpenseId?.let { id ->
         ConfirmDialog(
             title = "删掉这一笔？",
-            text = "删掉之后这一笔不计入本趟支出。",
+            text = "删掉后没法恢复。",
             onConfirm = {
-                askDeleteExpense = false
-                viewModel.deleteExpenseInDialog()
+                askDeleteExpenseId = null
+                viewModel.deleteExpense(id)
             },
-            onDismiss = { askDeleteExpense = false }
+            onDismiss = { askDeleteExpenseId = null }
         )
     }
 
@@ -328,7 +338,6 @@ fun TripDetailScreen(
 private fun DateCard(
     departDate: LocalDate,
     returnDate: LocalDate?,
-    statusLabel: String,
     onDepartPick: (LocalDate) -> Unit,
     onReturnPick: (LocalDate?) -> Unit
 ) {
@@ -352,9 +361,7 @@ private fun DateCard(
                 label = "回家",
                 value = returnDate?.cnFull() ?: "还没回来",
                 faded = returnDate == null,
-                onClick = {
-                    openDatePicker(context, returnDate ?: departDate, onReturnPick)
-                },
+                onClick = { openDatePicker(context, returnDate ?: departDate, onReturnPick) },
                 trailing = {
                     if (returnDate == null) {
                         // 回来了，一键填今天，不用翻日历
@@ -363,17 +370,6 @@ private fun DateCard(
                         TextButton(onClick = { onReturnPick(null) }) { Text("清除") }
                     }
                 }
-            )
-
-            Text(
-                text = if (returnDate == null) {
-                    "没填回家日期 → 这趟算「$statusLabel」"
-                } else {
-                    "填了回家日期 → 这趟算「$statusLabel」"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
         }
     }
@@ -430,8 +426,7 @@ private fun MoneyCard(
     infoFeeText: String,
     costText: String,
     profitText: String,
-    profitNegative: Boolean,
-    segmentText: String
+    profitNegative: Boolean
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -455,11 +450,6 @@ private fun MoneyCard(
                     color = if (profitNegative) Red700 else Green700
                 )
             }
-            Text(
-                text = segmentText + "  ·  毛利 = 运费 − 信息费 − 本趟支出",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
@@ -483,17 +473,19 @@ private fun AmountLine(label: String, value: String) {
 private fun SegmentRowView(
     index: Int,
     segment: TripSegment,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDelete: () -> Unit
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -528,11 +520,7 @@ private fun SegmentRowView(
                     style = MaterialTheme.typography.titleSmall
                 )
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            DeleteIcon(contentDescription = "删掉这一段", onClick = onDelete)
         }
     }
 }
@@ -540,17 +528,19 @@ private fun SegmentRowView(
 @Composable
 private fun ExpenseRowView(
     expense: Expense,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDelete: () -> Unit
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -562,19 +552,30 @@ private fun ExpenseRowView(
                 text = Money(expense.amountCents).symbol(),
                 style = MaterialTheme.typography.titleSmall
             )
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            DeleteIcon(contentDescription = "删掉这一笔", onClick = onDelete)
         }
+    }
+}
+
+/**
+ * 行尾的删除按钮。
+ * 用 40dp 的点击区（比图标大一圈），手指粗、戴手套也点得中；
+ * 颜色用次要灰而不是红，避免满屏红点像报错。
+ */
+@Composable
+private fun DeleteIcon(contentDescription: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.width(40.dp)) {
+        Icon(
+            imageVector = Icons.Filled.Delete,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
 @Composable
 private fun SectionHeader(
     title: String,
-    hint: String,
     actionText: String,
     onAction: () -> Unit
 ) {
@@ -582,14 +583,8 @@ private fun SectionHeader(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = hint,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(text = title, style = MaterialTheme.typography.titleMedium)
+        Spacer(modifier = Modifier.weight(1f))
         TextButton(onClick = onAction) {
             Icon(Icons.Filled.Add, contentDescription = null)
             Spacer(modifier = Modifier.width(4.dp))
@@ -617,8 +612,7 @@ private fun EmptyHint(text: String) {
  * OutlinedTextField 默认就用它画边框 —— 在白色弹窗上等于没有边框，
  * 用户根本不知道哪里能点、能填。
  * 所以这里显式指定：白底 + 中灰边框（onSurfaceVariant 半透明），
- * 聚焦时边框变主题蓝。底色用 surface 而不是 surfaceVariant，
- * 是为了和浅蓝色的弹窗底区分开，让框自己「浮」出来。
+ * 聚焦时边框变主题蓝。
  */
 @Composable
 private fun DialogField(
@@ -635,15 +629,19 @@ private fun DialogField(
         singleLine = true,
         shape = RoundedCornerShape(10.dp),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            focusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surface
-        ),
+        colors = fieldColors(),
         modifier = modifier.fillMaxWidth()
     )
 }
+
+/** 输入框配色，DialogField 和 CargoField 共用，保证两个框长得一样 */
+@Composable
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface
+)
 
 /**
  * 城市选择框：长得像输入框，但点它不弹键盘，而是打开城市选择器。
@@ -652,6 +650,9 @@ private fun DialogField(
  * 「芜湖」「芜糊」「Wuhu」都会被打出来，一路记下来全是脏数据，
  * 以后想统计「芜湖跑了多少趟」就统计不出来。
  * 城市从列表里选，永远是规范写法。
+ *
+ * 没选的时候留空就好——上面的 label 已经说了这里是「从哪装」，
+ * 再补一句「点这里选城市」纯属废话。
  */
 @Composable
 private fun CityField(
@@ -682,13 +683,9 @@ private fun CityField(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = value.ifBlank { "点这里选城市" },
+                    text = value,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (value.isBlank()) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -703,19 +700,73 @@ private fun CityField(
     }
 }
 
+/**
+ * 货物输入框：可以直接打字，也可以点右侧箭头从「装得最多的货」里挑一个。
+ *
+ * 【为什么不是纯下拉】
+ * 下拉只能选已有的，新货种永远录不进来；纯输入又每次都要打字。
+ * 可输入 + 建议列表两头都占。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CargoField(
+    value: String,
+    options: List<String>,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { if (options.isNotEmpty()) expanded = it },
+        modifier = modifier
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = { Text("货物") },
+            singleLine = true,
+            shape = RoundedCornerShape(10.dp),
+            colors = fieldColors(),
+            trailingIcon = {
+                if (options.isNotEmpty()) {
+                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+                }
+            },
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryEditable)
+                .fillMaxWidth()
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option) },
+                    onClick = {
+                        onValueChange(option)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
 // ---------- 分段弹窗 ----------
 
 @Composable
 private fun SegmentDialogContent(
     dialog: SegmentDialog,
-    recentCargos: List<String>,
+    cargoOptions: List<String>,
     onChange: ((SegmentDialog) -> SegmentDialog) -> Unit,
     onFreightChange: (String) -> Unit,
     onInfoFeeChange: (String) -> Unit,
     onOpenCityPicker: (CityTarget) -> Unit,
     onSave: () -> Unit,
-    onDismiss: () -> Unit,
-    onAskDelete: () -> Unit
+    onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -743,20 +794,12 @@ private fun SegmentDialogContent(
                     )
                 }
 
-                DialogField(
+                CargoField(
                     value = dialog.cargoName,
-                    onValueChange = { v -> onChange { it.copy(cargoName = v, error = null) } },
-                    label = "货物"
+                    // 只露前 5 个：再长就要滚，反而找不到最常用的那个
+                    options = cargoOptions.take(5),
+                    onValueChange = { v -> onChange { it.copy(cargoName = v, error = null) } }
                 )
-
-                // 常装的货物点一下就填，省得每次都打字
-                if (recentCargos.isNotEmpty()) {
-                    CargoChips(
-                        cargos = recentCargos,
-                        selected = dialog.cargoName,
-                        onPick = { name -> onChange { it.copy(cargoName = name, error = null) } }
-                    )
-                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DialogField(
@@ -775,22 +818,12 @@ private fun SegmentDialogContent(
                     )
                 }
 
-                Text(
-                    text = dialog.error ?: "放空回来的段，运费留空就行",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (dialog.error != null) {
-                        Red700
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-
-                if (dialog.segmentId != null) {
-                    TextButton(onClick = onAskDelete) {
-                        Icon(Icons.Filled.Delete, contentDescription = null, tint = Red700)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("删掉这一段", color = Red700)
-                    }
+                if (dialog.error != null) {
+                    Text(
+                        text = dialog.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Red700
+                    )
                 }
             }
         },
@@ -803,33 +836,6 @@ private fun SegmentDialogContent(
     )
 }
 
-/** 常用货物 chip 组，点一下覆盖输入框内容 */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CargoChips(
-    cargos: List<String>,
-    selected: String,
-    onPick: (String) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = "常装的货",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            // 最多 6 个，再多弹窗会被撑很长，反而找不到下面的输入框
-            cargos.take(6).forEach { cargo ->
-                FilterChip(
-                    selected = cargo == selected,
-                    onClick = { onPick(cargo) },
-                    label = { Text(cargo) }
-                )
-            }
-        }
-    }
-}
-
 // ---------- 支出弹窗 ----------
 
 @Composable
@@ -838,8 +844,7 @@ private fun ExpenseDialogContent(
     onChange: ((ExpenseDialog) -> ExpenseDialog) -> Unit,
     onAmountChange: (String) -> Unit,
     onSave: () -> Unit,
-    onDismiss: () -> Unit,
-    onAskDelete: () -> Unit
+    onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -877,14 +882,6 @@ private fun ExpenseDialogContent(
                         color = Red700
                     )
                 }
-
-                if (dialog.expenseId != null) {
-                    TextButton(onClick = onAskDelete) {
-                        Icon(Icons.Filled.Delete, contentDescription = null, tint = Red700)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("删掉这一笔", color = Red700)
-                    }
-                }
             }
         },
         confirmButton = {
@@ -899,24 +896,35 @@ private fun ExpenseDialogContent(
 // ---------- 城市选择器 ----------
 
 /**
- * 城市选择器。
+ * 城市选择器：省 → 市 → 区县 三级下钻，任何一级都能直接搜。
  *
- * 三块内容：常用（最近选过的，一点就走）、搜索框（也接受自定义地名）、全量列表。
- * 列表限高 360dp，超出内部滚动，弹窗本身不会被撑爆。
+ * 【为什么改成下钻，而不是把 3000 多个地名拉成一张平表】
+ * 加了区县以后全表 3398 条，平铺着翻基本翻不到。
+ * 下钻是「知道在哪就点，不知道就搜」：找芜湖点 安徽 → 芜湖；
+ * 找繁昌直接搜「繁昌」。两条路都短。
+ *
+ * 【为什么市这一级可以单独选】
+ * 很多趟只知道到「芜湖」，具体哪个区无所谓。
+ * 所以进到市里第一行就是「就用芜湖」，点它直接落「芜湖」。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CityPickerDialog(
     title: String,
+    regions: List<ProvinceNode>,
     recent: List<String>,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    var provinceName by remember { mutableStateOf<String?>(null) }
+    var cityName by remember { mutableStateOf<String?>(null) }
+
     val keyword = query.trim()
-    val matches = remember(keyword) { Cities.search(keyword) }
-    // 输入的地名在库里没有时，给一个「就用输入的这个词」的出口
-    val customName = keyword.takeIf { it.isNotEmpty() && it !in matches }
+    val province = regions.firstOrNull { it.name == provinceName }
+    val city = province?.cities?.firstOrNull { it.name == cityName }
+    val hits = remember(keyword, regions) { searchRegions(regions, keyword) }
+    val customName = keyword.takeIf { it.isNotEmpty() && hits.none { it.name == keyword } }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -924,18 +932,15 @@ private fun CityPickerDialog(
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (recent.isNotEmpty() && keyword.isEmpty()) {
-                    Text(
-                        text = "常用",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                // 常用：不搜索、还在第一级时才显示，避免和下钻列表抢位置
+                if (recent.isNotEmpty() && keyword.isEmpty() && province == null) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        recent.forEach { city ->
+                        // 常用最多显示 8 个，剩下的靠搜索
+                        recent.take(8).forEach { name ->
                             FilterChip(
                                 selected = false,
-                                onClick = { onPick(city) },
-                                label = { Text(city) }
+                                onClick = { onPick(name) },
+                                label = { Text(name) }
                             )
                         }
                     }
@@ -944,18 +949,89 @@ private fun CityPickerDialog(
                 DialogField(
                     value = query,
                     onValueChange = { query = it },
-                    label = "搜城市，也可以直接输入"
+                    label = "搜省 / 市 / 区县"
                 )
 
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                    customName?.let { name ->
-                        item(key = "custom") {
-                            CityRow(text = "直接用「$name」", onClick = { onPick(name) })
-                        }
+                // 面包屑：进到第二、三级时给一条退回去的路
+                if (keyword.isEmpty() && (province != null || city != null)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (city != null) {
+                                    cityName = null
+                                } else {
+                                    provinceName = null
+                                }
+                            }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回上一级",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = city?.let { "${province?.name.orEmpty()} · ${it.name}" }
+                                ?: province?.name.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    items(count = matches.size, key = { index -> "city-${matches[index]}" }) { index ->
-                        val city = matches[index]
-                        CityRow(text = city, onClick = { onPick(city) })
+                }
+
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    when {
+                        regions.isEmpty() -> item { CityRow("正在加载地名…", null, {}) }
+
+                        keyword.isNotEmpty() -> {
+                            customName?.let { name ->
+                                item(key = "custom") {
+                                    CityRow("直接用「$name」", null, { onPick(name) })
+                                }
+                            }
+                            items(count = hits.size, key = { "hit-${hits[it].name}-${hits[it].city}" }) { index ->
+                                val hit = hits[index]
+                                CityRow(
+                                    text = hit.name,
+                                    trail = if (hit.isCity) hit.province else hit.trail,
+                                    onClick = { onPick(hit.name) }
+                                )
+                            }
+                        }
+
+                        city != null -> {
+                            // 市本身也是一个合法答案，放在第一行
+                            item(key = "city-self") {
+                                CityRow("就用「${city.name}」", null, { onPick(city.name) })
+                            }
+                            items(count = city.counties.size, key = { "c-${city.name}-${city.counties[it]}" }) { index ->
+                                CityRow(city.counties[index], null, { onPick(city.counties[index]) })
+                            }
+                        }
+
+                        province != null -> {
+                            items(count = province.cities.size, key = { "p-${province.name}-${province.cities[it].name}" }) { index ->
+                                val node: CityNode = province.cities[index]
+                                CityRow(node.name, null) {
+                                    // 没有区县的市（比如直辖县）点一下直接选掉
+                                    if (node.counties.isEmpty()) {
+                                        onPick(node.name)
+                                    } else {
+                                        cityName = node.name
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            items(count = regions.size, key = { "prov-${regions[it].name}" }) { index ->
+                                val node = regions[index]
+                                CityRow(node.name, null) { provinceName = node.name }
+                            }
+                        }
                     }
                 }
             }
@@ -967,16 +1043,27 @@ private fun CityPickerDialog(
 }
 
 @Composable
-private fun CityRow(text: String, onClick: () -> Unit) {
-    // 高度够大，戴着手套也好点
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyLarge,
+private fun CityRow(text: String, trail: String?, onClick: () -> Unit) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            // 高度够大，戴着手套也好点
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp, horizontal = 4.dp)
-    )
+            .padding(vertical = 12.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = text, style = MaterialTheme.typography.bodyLarge)
+        if (trail != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = trail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
 }
 
 // ---------- 确认框 ----------
@@ -990,6 +1077,7 @@ private fun ConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = {

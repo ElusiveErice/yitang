@@ -12,59 +12,88 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 使用习惯记忆：常用城市、常用货物。
+ * 使用习惯记忆：常用城市、常装货物。
  *
  * 【为什么放 DataStore 而不是 Room】
  * DataStore 就是「几个键值对」。为两条几十字节的字符串再开一张表、
  * 再写一版 Migration，代价远大于收益。
  * 这类数据也不参与任何 SQL 统计，不需要事务，不需要查询。
  *
- * 【为什么只记「最近用过的」，不记「被用了多少次」】
- * 司机跑的是固定几条线：芜湖—长沙、芜湖—常德这种。
- * 最近用过的前 10 个就覆盖了九成情况，多记一个计数字段只会让排序
- * 变成「上周常用但现在不用的」排在前面。
- *
- * 【排序规则】
- * 最新的排最前（LRU）。用户点了「长沙」，它就跳到第一个，
- * 下次再记长沙依然在第一个。
+ * 【城市和货物为什么排序规则不一样】
+ * 城市用的是**最近**（LRU）：司机这阵子跑哪条线，哪几个城市就该排前面，
+ * 上个月跑的可乐、这个月跑的长沙，用户希望先看到长沙。
+ * 货物用的是**次数**：常年装大米的车，就算这趟装了棉花，
+ * 下次还是想先看到「大米」——这是「常装」而不是「最近装」。
  */
 @Singleton
 class MemoryStore @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
 
+    /** 最近选过的城市，最新的在最前 */
     val recentCities: Flow<List<String>> =
-        context.memoryDataStore.data.map { it.decodeLike(KEY_CITIES) }
+        context.memoryDataStore.data.map { it.decodeNames(KEY_CITIES) }
 
+    /** 装得最多的货物，按次数从多到少 */
     val recentCargos: Flow<List<String>> =
-        context.memoryDataStore.data.map { it.decodeLike(KEY_CARGOS) }
+        context.memoryDataStore.data.map { it.decodeRanked(KEY_CARGOS) }
 
-    suspend fun rememberCity(city: String) = remember(KEY_CITIES, city)
-
-    suspend fun rememberCargo(cargo: String) = remember(KEY_CARGOS, cargo)
-
-    private suspend fun remember(key: Preferences.Key<String>, value: String) {
-        val name = value.trim()
+    suspend fun rememberCity(city: String) {
+        val name = city.trim()
         if (name.isEmpty()) return
         context.memoryDataStore.edit { prefs ->
-            val rest = prefs[key].orEmpty()
+            val rest = prefs[KEY_CITIES].orEmpty()
                 .split(SEPARATOR)
                 .filter { it.isNotBlank() && it != name }
             // 新的放最前，只留 LIMIT 个
-            prefs[key] = (listOf(name) + rest).take(LIMIT).joinToString(SEPARATOR)
+            prefs[KEY_CITIES] = (listOf(name) + rest).take(LIMIT).joinToString(SEPARATOR)
+        }
+    }
+
+    /** 货物计数 +1，然后按次数重排。次数一样时保持原来的先后（次数多的先写进去） */
+    suspend fun rememberCargo(cargo: String) {
+        val name = cargo.trim()
+        if (name.isEmpty()) return
+        context.memoryDataStore.edit { prefs ->
+            val counts = prefs[KEY_CARGOS].orEmpty().decodeCounts().toMutableMap()
+            counts[name] = (counts[name] ?: 0) + 1
+            val ordered = counts.entries
+                .sortedByDescending { it.value }
+                .take(LIMIT)
+            prefs[KEY_CARGOS] = ordered.joinToString(SEPARATOR) { "${it.key}$COUNT_SEPARATOR${it.value}" }
         }
     }
 }
 
+/** 最多记这么多个。城市会全量显示在「常用」里，货物只取前几个 */
 private const val LIMIT = 12
 
-/** 用不可见字符分隔：城市名里不可能出现 U+0001，不会和用户输入冲突 */
+/** 条目之间用不可见字符分隔：城市名里不可能出现 U+0001，不会和用户输入冲突 */
 private const val SEPARATOR = "\u0001"
+
+/** 条目内部「名字 和 次数」之间的分隔 */
+private const val COUNT_SEPARATOR = "\u0002"
 
 private val Context.memoryDataStore by preferencesDataStore(name = "usage_memory")
 
 private val KEY_CITIES = stringPreferencesKey("recent_cities")
-private val KEY_CARGOS = stringPreferencesKey("recent_cargos")
+private val KEY_CARGOS = stringPreferencesKey("cargo_counts")
 
-private fun Preferences.decodeLike(key: Preferences.Key<String>): List<String> =
+private fun Preferences.decodeNames(key: Preferences.Key<String>): List<String> =
     this[key].orEmpty().split(SEPARATOR).filter { it.isNotBlank() }
+
+/** 旧格式（只有名字没有次数）也能读：解出来就是 0 次 */
+private fun String.decodeCounts(): Map<String, Int> =
+    split(SEPARATOR)
+        .filter { it.isNotBlank() }
+        .associate { entry ->
+            val parts = entry.split(COUNT_SEPARATOR)
+            val name = parts[0]
+            val count = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            name to count
+        }
+
+private fun Preferences.decodeRanked(key: Preferences.Key<String>): List<String> =
+    this[key].orEmpty().decodeCounts().entries
+        .sortedByDescending { it.value }
+        .map { it.key }

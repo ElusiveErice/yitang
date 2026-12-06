@@ -24,10 +24,11 @@
 
 ```
 app/src/main/java/cn/yitang/tripbook/
-├── core/                 Money（Long 存分）、日期格式化、Cities（内置城市表）
+├── core/                 Money（Long 存分）、日期格式化
 ├── data/
 │   ├── local/            Room：entity / dao / model / Converters / AppDatabase
-│   ├── settings/         MemoryStore（DataStore 存常用城市与货物）
+│   ├── regions/          RegionStore + 搜索（读 assets/regions.txt）
+│   ├── settings/         MemoryStore（DataStore 存常用城市与货物次数）
 │   └── repository/       TripRepository（一趟的读写全在事务里）
 ├── domain/               ProfitCalculator（唯一的利润口径，纯函数）
 ├── di/                   AppModule
@@ -35,6 +36,8 @@ app/src/main/java/cn/yitang/tripbook/
     ├── MainActivity.kt   YiTangNavHost.kt
     ├── theme/
     └── trip/             列表 / 详情 两屏（详情页即编辑页）+ 对应 ViewModel
+
+app/src/main/assets/regions.txt   内置地名，每行「省|市|区县」，3398 行
 ```
 
 ## 已实现（V1）
@@ -42,13 +45,13 @@ app/src/main/java/cn/yitang/tripbook/
 - **记一趟**：点「记一趟」先建一条今天的空记录，直接进详情页边看边填
 - **详情页即编辑页**：
   - 出车 / 回家日期点一下弹日历，选完立刻生效
-  - 分段点一下开弹窗改，弹窗里也能删
-  - 支出点一下开弹窗改，5 类 + 金额
+  - 分段点一下开弹窗改；要删就点行尾的垃圾桶（不藏在弹窗里）
+  - 支出点一下开弹窗改，5 类 + 金额；删除同样在行尾
   - 页面上没有「保存这一趟」按钮，每个动作各自落库
 - 不填任何分段和支出就退出，这条空记录会自动清掉
-- 列表：日期区间、路线链（芜湖 → 长沙 → 常德 → …）、货物、运费、毛利、段数
-- **录入选城市而不是打字**：出发地 / 目的地点开城市选择器，常用城市（最近 12 个）置顶，可搜索、也可直接输入不在列表里的地方
-- **货物 chip 快选**：常装的货（最近 12 个，界面最多显示 6 个）点一下即填，仍可手打
+- 列表：日期区间、**一段一行**（序号 + 路线 + 货物 + 该段运费）、合计运费与毛利、段数
+- **录入选城市而不是打字**：出发地 / 目的地点开选择器，省 → 市 → 区县 三级下钻，任意一级都能搜；常用城市（最近 12 个）置顶；内置 31 省 / 362 市 / 约 3000 区县，搜不到还能直接输入
+- **货物可输入 + 下拉**：手打或点箭头从「装得最多的 5 个」里挑（按装车次数排，不是按最近）
 - 金额一律整元不带小数（真有一角一分才显示，`5000.1` 就是录进了 1 角，不是显示 bug）
 - 软删除整趟（`deletedAt`）；分段和支出是物理删除
 - 毛利口径：`毛利 = 运费 − 信息费 − 本趟支出`（详情页有文字说明）
@@ -61,6 +64,7 @@ app/src/main/java/cn/yitang/tripbook/
 4. **不做 destructive migration**：`AppDatabase.MIGRATIONS` 是空的，以后每升一版往里加，绝不调 `fallbackToDestructiveMigration()`。
 5. **利润只在一个地方算**：`ProfitCalculator`，纯函数，已有单元测试覆盖。
 6. **能推导的字段不存库**：行程状态 = `returnDate` 是否为空，见 `Trip.status`（只有 getter，Room 不视为列）。存一列就多一个会和事实矛盾的地方。
+7. **地名放 assets，不放源码**：3398 条地名写进 Kotlin 会撑大 `<clinit>`（JVM 单方法 64KB 上限），放 `assets/regions.txt` 后在 IO 线程解析一次，界面用 `StateFlow` 拿。
 
 ## 数据库表
 
@@ -82,7 +86,7 @@ app/src/main/java/cn/yitang/tripbook/
 | v4 | `trips` 删 `status` 列（连带 `index_trips_status`）：在途/已结束改由 `returnDate` 推导 | `MIGRATION_3_4`：重建五张表，status 直接丢弃 |
 | v5 | `trip_segments` 删 `emptyRun`：「空驶」不再是一个字段，放空的段把运费留空即可 | `MIGRATION_4_5`：只重建 `trip_segments` → `receivables` → `payments` 三张，`trips`/`expenses` 不动 |
 
-v2 之后：路线不再存在总单上，改由分段推导（`routeChain`）；欠款不再按货主汇总，改为按趟查看 + 一个总额。
+v2 之后：路线不再存在总单上，改由分段推导；欠款不再按货主汇总，改为按趟查看 + 一个总额。
 
 ## 交互演进
 
@@ -90,6 +94,7 @@ v2 之后：路线不再存在总单上，改由分段推导（`routeChain`）�
 | --- | --- | --- |
 | v6 | 删除独立的「编辑页」，列表 / 详情两屏；详情页可改日期，分段与支出改成弹窗 | 原来「看的时候不能改、改的时候看不到账」，两个页面职责重叠；改一个运费要进编辑页再整体保存，太重 |
 | v7 | 弹窗输入体验：输入框加可见边框、金额整数不再补 `.00`、出发地/目的地改成城市选择框（内置约 330 个地级市 + 自定义 + 常用记忆）、货物提供 chip 快选 | 没边框时不知道哪里能点；`13,000.00` 一眼看不出是整数；手输城市和货物每趟都要重复打字，而路线、货种高度重复 |
+| v8 | ① 地名补到区县（3398 条），选择器改成省→市→区县下钻 + 全表搜索；② 去掉「点这里选城市」这类多余提示文案；③ 货物改成可输入下拉框，只给最常装的前 5 个；④ 删掉弹窗里的说明文字；⑤ 删除按钮从弹窗搬到行尾；⑥ 列表卡片按段铺开，一段一行 | 跑县城线路要多（到「繁昌」而不是「芜湖」）；提示文案和占位文字只会让弹窗变长；chip 一排最多 6 个还不够准，下拉更省地方；删一段要先点开再找按钮多两步；列表原来一行路线串看不出每段拉了多少、挣多少，而且运费是按段结的，得按段看 |
 
 ## 代码怎么读（建议顺序）
 
@@ -107,8 +112,9 @@ v2 之后：路线不再存在总单上，改由分段推导（`routeChain`）�
 | 8 | `ui/YiTangNavHost.kt` | 只有两个路由，`tripId` 如何自动进 `SavedStateHandle` |
 | 9 | `ui/trip/TripListViewModel.kt` | `Flow → map → stateIn` 的极简写法，外加建空趟次 |
 | 10 | `ui/trip/TripUiModels.kt` | 实体 → 展示模型，界面只吃格式化好的字符串 |
-| 11 | `ui/trip/TripDetailViewModel.kt` | 详情页全部状态：`observeTrip` + 弹窗临时状态的 `combine` |
-| 12 | `ui/trip/TripDetailScreen.kt` | 日期行、可点的分段/支出行、两个编辑弹窗 |
+| 11 | `ui/trip/TripDetailViewModel.kt` | 详情页全部状态：`observeTrip` + 弹窗临时状态 + 地名树的 `combine` |
+| 12 | `ui/trip/TripDetailScreen.kt` | 日期行、可点的分段/支出行、两个编辑弹窗、三级地名选择器 |
+| 13 | `data/regions/RegionStore.kt` | 地名从 assets 读进来、怎么拼成树、怎么搜 |
 
 ### 一条数据从「弹窗点保存」到「页面刷新」的完整链路
 
