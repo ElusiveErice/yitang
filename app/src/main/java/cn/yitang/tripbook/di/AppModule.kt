@@ -3,7 +3,6 @@ package cn.yitang.tripbook.di
 import android.content.Context
 import androidx.room.Room
 import cn.yitang.tripbook.data.local.AppDatabase
-import cn.yitang.tripbook.data.local.dao.ReceivableDao
 import cn.yitang.tripbook.data.local.dao.TripDao
 import dagger.Module
 import dagger.Provides
@@ -54,7 +53,4 @@ object AppModule {
     // 这样 ViewModel 构造函数里直接写 tripDao: TripDao 就能拿到。
     @Provides
     fun provideTripDao(database: AppDatabase): TripDao = database.tripDao()
-
-    @Provides
-    fun provideReceivableDao(database: AppDatabase): ReceivableDao = database.receivableDao()
 }

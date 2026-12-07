@@ -2,7 +2,6 @@ package cn.yitang.tripbook.data.local
 
 import androidx.room.TypeConverter
 import cn.yitang.tripbook.data.local.entity.ExpenseCategory
-import cn.yitang.tripbook.data.local.entity.ReceivableStatus
 import java.time.LocalDate
 
 class Converters {
@@ -23,11 +22,4 @@ class Converters {
     @TypeConverter
     fun stringToExpenseCategory(value: String): ExpenseCategory =
         runCatching { ExpenseCategory.valueOf(value) }.getOrDefault(ExpenseCategory.FUEL)
-
-    @TypeConverter
-    fun receivableStatusToString(value: ReceivableStatus): String = value.name
-
-    @TypeConverter
-    fun stringToReceivableStatus(value: String): ReceivableStatus =
-        runCatching { ReceivableStatus.valueOf(value) }.getOrDefault(ReceivableStatus.UNPAID)
 }

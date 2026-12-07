@@ -732,3 +732,32 @@ val MIGRATION_7_8 = object : Migration(7, 8) {
         db.execSQL("ALTER TABLE `trip_segments` ADD COLUMN `freightReceived` INTEGER NOT NULL DEFAULT 0")
     }
 }
+
+/**
+ * 数据库 v8 → v9 迁移：删掉 `receivables`（应收）和 `payments`（回款）两张表。
+ *
+ * 【为什么删】
+ * 这两张表从建库那天起就没被任何界面写过——收款这件事最后由
+ * `trip_segments.freightReceived` 那个「已收 / 未收」标签接管了（v12），
+ * 一个开关就够司机用，没人会去填「应收多少、什么时候到期」。
+ * 留着两张永远为空的表，只会在每次改结构时多两份要跟着重建、跟着校验的东西。
+ *
+ * 【为什么直接 DROP，不用「备份 → 重建 → 灌回」】
+ * 前几次那套繁琐动作是为了**删列**（SQLite 3.35 以下没有 DROP COLUMN）。
+ * 整表不要了就是一条 DROP TABLE，没有列要搬，也没有数据要留。
+ *
+ * 【删的顺序】
+ * payments 是 receivables 的子表，先删子表再删父表。
+ * 反过来也不会出错（DROP 父表不会级联删除子表的数据），
+ * 但按「先子后父」写，读代码的人不用停下来想一遍。
+ *
+ * 【里面的数据会丢吗】
+ * 不会丢任何真正的账——这两张表自始至终没有写入路径，必然是空的。
+ * 万一有人手工往里面塞过东西，那也不在 App 的语义范围内。
+ */
+val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE IF EXISTS `payments`")
+        db.execSQL("DROP TABLE IF EXISTS `receivables`")
+    }
+}

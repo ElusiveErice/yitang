@@ -64,12 +64,33 @@ data class ExpenseDialog(
 /** 城市选择器当前在给哪个字段选 */
 enum class CityTarget { FROM, TO }
 
+/**
+ * 「刚删掉、还允许撤回」的那一条。
+ *
+ * 存的是删除**之前**的完整实体，撤销时原样插回去，
+ * 连 id、排序号、创建时间都不变——对用户来说就是「没删过」。
+ *
+ * 只保留最近删掉的一条：司机删错了会立刻点撤销，
+ * 不会删三条再回头一条条恢复；留一个栈反而要处理「撤销到第几条」这种没人关心的问题。
+ */
+sealed interface PendingUndo {
+    /** 删掉的是一段运输。tripId 是重排序号时要用的 */
+    data class Segment(val tripId: Long, val segment: TripSegment) : PendingUndo
+
+    /** 删掉的是一笔支出 */
+    data class ExpenseItem(val expense: Expense) : PendingUndo
+}
+
 /** 只有弹窗、城市选择和提示这一小块是「界面自己的临时状态」，其余都来自数据库 */
 private data class TransientState(
     val segmentDialog: SegmentDialog? = null,
     val expenseDialog: ExpenseDialog? = null,
     val cityPickTarget: CityTarget? = null,
-    val message: String? = null
+    val message: String? = null,
+    /** 刚删掉、还能撤销的那条；null = 没有待撤销的删除 */
+    val pendingUndo: PendingUndo? = null,
+    /** 撤销条上的文字，比如「已删掉第 2 段」 */
+    val undoMessage: String? = null
 )
 
 data class TripDetailUiState(
@@ -90,7 +111,11 @@ data class TripDetailUiState(
     val isNew: Boolean = false,
     /** 分段和支出都还是空的 */
     val isEmpty: Boolean = true,
-    val message: String? = null
+    val message: String? = null,
+    /** 刚删掉、还能撤销的那条；界面据此弹「撤销」提示条 */
+    val pendingUndo: PendingUndo? = null,
+    /** 撤销条上的文字，比如「已删掉第 2 段」 */
+    val undoMessage: String? = null
 )
 
 /**
@@ -142,7 +167,9 @@ class TripDetailViewModel @Inject constructor(
                     recentCargos = cargos,
                     regions = tree,
                     isNew = isNew,
-                    message = extra.message
+                    message = extra.message,
+                    pendingUndo = extra.pendingUndo,
+                    undoMessage = extra.undoMessage
                 )
             } else {
                 TripDetailUiState(
@@ -161,7 +188,9 @@ class TripDetailViewModel @Inject constructor(
                     regions = tree,
                     isNew = isNew,
                     isEmpty = detail.segments.isEmpty() && detail.expenses.isEmpty(),
-                    message = extra.message
+                    message = extra.message,
+                    pendingUndo = extra.pendingUndo,
+                    undoMessage = extra.undoMessage
                 )
             }
         }.stateIn(
@@ -306,9 +335,27 @@ class TripDetailViewModel @Inject constructor(
         }
     }
 
-    fun deleteSegment(segmentId: Long) {
+    /**
+     * 删掉一段运输，并把「撤销」的机会交给界面。
+     *
+     * [label] 是界面上这一段的名字（「第 2 段」），直接拼进提示条——
+     * 只说「已删除」的话，用户没法确认删掉的是不是刚才想删的那条。
+     *
+     * 【为什么不再弹「确定要删吗」】
+     * 删错了点一下「撤销」就回来了，比每次删除都先确认一次省一半点击。
+     * 确认框只在「真的回不来」时才值得弹。
+     */
+    fun deleteSegment(segment: TripSegment, label: String) {
         viewModelScope.launch {
-            runCatching { repository.deleteSegment(tripId, segmentId) }
+            runCatching { repository.deleteSegment(tripId, segment.id) }
+                .onSuccess {
+                    updateTransient {
+                        it.copy(
+                            pendingUndo = PendingUndo.Segment(tripId, segment),
+                            undoMessage = "已删掉$label"
+                        )
+                    }
+                }
                 .onFailure { showMessage(it.message ?: "删除失败") }
         }
     }
@@ -386,10 +433,50 @@ class TripDetailViewModel @Inject constructor(
         }
     }
 
-    fun deleteExpense(expenseId: Long) {
+    /** 删掉一笔支出，同样留一次撤销。提示条上写清是哪一类、多少钱 */
+    fun deleteExpense(expense: Expense) {
         viewModelScope.launch {
-            runCatching { repository.deleteExpense(expenseId) }
+            runCatching { repository.deleteExpense(expense.id) }
+                .onSuccess {
+                    updateTransient {
+                        it.copy(
+                            pendingUndo = PendingUndo.ExpenseItem(expense),
+                            undoMessage = "已删掉${expense.category.label} " +
+                                Money(expense.amountCents).symbol()
+                        )
+                    }
+                }
                 .onFailure { showMessage(it.message ?: "删除失败") }
+        }
+    }
+
+    /** 撤销刚才那次删除：把删掉的那一行原样插回去（连 id 和顺序一起） */
+    fun undoDelete() {
+        val pending = transient.value.pendingUndo ?: return
+        updateTransient { it.copy(pendingUndo = null, undoMessage = null) }
+        viewModelScope.launch {
+            runCatching {
+                when (pending) {
+                    is PendingUndo.Segment -> repository.restoreSegment(pending.tripId, pending.segment)
+                    is PendingUndo.ExpenseItem -> repository.restoreExpense(pending.expense)
+                }
+            }.onFailure { showMessage(it.message ?: "撤销失败") }
+        }
+    }
+
+    /**
+     * 撤销条自己消失了，把这次机会收掉。
+     *
+     * [expected] 用来防误清：用户可能已经删了下一条，
+     * 那时 state 里躺的是新的那条，不能被上一条提示条的收尾动作清掉。
+     */
+    fun clearUndo(expected: PendingUndo) {
+        updateTransient { current ->
+            if (current.pendingUndo == expected) {
+                current.copy(pendingUndo = null, undoMessage = null)
+            } else {
+                current
+            }
         }
     }
 

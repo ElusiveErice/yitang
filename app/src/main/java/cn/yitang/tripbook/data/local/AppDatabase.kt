@@ -4,11 +4,8 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
-import cn.yitang.tripbook.data.local.dao.ReceivableDao
 import cn.yitang.tripbook.data.local.dao.TripDao
 import cn.yitang.tripbook.data.local.entity.Expense
-import cn.yitang.tripbook.data.local.entity.Payment
-import cn.yitang.tripbook.data.local.entity.Receivable
 import cn.yitang.tripbook.data.local.entity.Trip
 import cn.yitang.tripbook.data.local.entity.TripSegment
 
@@ -20,24 +17,24 @@ import cn.yitang.tripbook.data.local.entity.TripSegment
  * App 启动时会拿这份 schema 和手机里真实数据库比对，
  * 对不上就抛异常。所以只要改了实体，version 必须 +1，并且提供对应的 Migration。
  * 忘了改 version 的后果：装新版本后一打开就崩，报 "Room cannot verify the data integrity"。
+ *
+ * 【v9 只剩三张表】
+ * trips（一趟）/ trip_segments（一段运输）/ expenses（一笔支出）。
+ * 原来的 receivables、payments 从没被任何界面写过，已在 MIGRATION_8_9 里删掉。
  */
 @Database(
     entities = [
         Trip::class,
         TripSegment::class,
-        Expense::class,
-        Receivable::class,
-        Payment::class
+        Expense::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun tripDao(): TripDao
-
-    abstract fun receivableDao(): ReceivableDao
 
     companion object {
         const val NAME = "yitang.db"
@@ -54,7 +51,8 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_4_5,
                 MIGRATION_5_6,
                 MIGRATION_6_7,
-                MIGRATION_7_8
+                MIGRATION_7_8,
+                MIGRATION_8_9
             )
     }
 }

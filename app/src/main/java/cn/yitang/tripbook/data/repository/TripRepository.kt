@@ -54,8 +54,7 @@ data class ExpenseDraft(
  *
  * 好处：
  * - 弹窗里点「保存」只影响那一段，用户不用理解「整趟」的边界；
- * - 分段 id 稳定了，挂在分段上的欠款（receivables，ON DELETE CASCADE）
- *   不会因为「改了一段」而被连带删掉。
+ * - 分段 id 稳定了，界面列表的 key 就不会因为「改了一段」而整体重排。
  */
 @Singleton
 class TripRepository @Inject constructor(
@@ -166,6 +165,27 @@ class TripRepository @Inject constructor(
     }
 
     /**
+     * 撤销「删掉这一段」。
+     *
+     * 直接把删掉的那一行原样插回去，**连 id 一起**：
+     * 界面上的 key、用户正在看的第几段，都还原成删除前的样子，
+     * 不像「重新新增一段」那样跑到底部。
+     *
+     * 插回去之后还要重排 sortIndex —— 删除时后面的段已经往前挪过一位，
+     * 不重排会出现两段同一个序号，顺序就成了随机。
+     *
+     * 为什么撤销是一行 INSERT，而不是「先别删，等几秒再删」：
+     * 后者要维护一个定时任务，页面一退就没人负责删了（会留下幽灵记录）；
+     * 现在删是真删，撤销是重新插回来，任何时刻数据库里都只有一份真相。
+     */
+    suspend fun restoreSegment(tripId: Long, segment: TripSegment) = database.withTransaction {
+        tripDao.insertSegment(segment)
+        tripDao.segmentIdsInOrder(tripId).forEachIndexed { index, id ->
+            tripDao.setSortIndex(id, index)
+        }
+    }
+
+    /**
      * 标记这一段运费收到 / 没收到。
      *
      * 一个动作、一列数据，没有金额和日期：司机点一下就完事，
@@ -198,6 +218,13 @@ class TripRepository @Inject constructor(
     }
 
     suspend fun deleteExpense(expenseId: Long) = tripDao.deleteExpense(expenseId)
+
+    /**
+     * 撤销「删掉这一笔支出」：把原来那一行连 id 一起插回去。
+     *
+     * 支出挂在整趟上、没有排序概念，所以不像分段那样还要重排。
+     */
+    suspend fun restoreExpense(expense: Expense) = tripDao.insertExpense(expense)
 
     /** 软删除，真正的 SQL 在 DAO 里（只打 deletedAt 时间戳） */
     suspend fun softDelete(tripId: Long) = tripDao.softDeleteTrip(tripId)

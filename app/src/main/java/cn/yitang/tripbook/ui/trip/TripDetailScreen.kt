@@ -46,8 +46,10 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -114,6 +116,12 @@ import java.time.LocalDate
  * 弹窗是「改内容」的地方，删除是「不要这条」的动作。
  * 想删的时候要先点开、再滚到底找删除按钮，多两步还没找着；
  * 放在行尾，一眼就知道这条能删。
+ *
+ * ============ 删错了怎么办 ============
+ * 点垃圾桶就是真删，同时在底部弹一条「已删掉第 2 段 · 撤销」，
+ * 几秒内点撤销，那一行会原样插回原来的位置（连 id 和排序号一起）。
+ * 所以这里不弹「确定要删吗」——多一次确认，等于每次删除都要多点一下，
+ * 而真正需要后悔药的人只是少数几下。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,9 +134,6 @@ fun TripDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var askDeleteTrip by remember { mutableStateOf(false) }
-    // 非空表示「正在确认删除这一条」，存 id 而不是布尔值，确认时才知道删哪条
-    var askDeleteSegmentId by remember { mutableStateOf<Long?>(null) }
-    var askDeleteExpenseId by remember { mutableStateOf<Long?>(null) }
     // 新建的趟还没点「保存」就要走人时，先问一句
     var askLeave by remember { mutableStateOf(false) }
 
@@ -138,6 +143,35 @@ fun TripDetailScreen(
         if (message != null) {
             snackbarHostState.showSnackbar(message)
             viewModel.dismissMessage()
+        }
+    }
+
+    /**
+     * 删除后的「撤销」条。
+     *
+     * 删完立刻落库（真删），提示条在底部停留几秒；
+     * 这几秒里点「撤销」就把那一行原样插回去，不管它就自然过期，删除生效。
+     *
+     * 为什么用 Snackbar 而不是弹个对话框问「确定吗」：
+     * 确认框每次都要看一遍、点一下，删错的时候反而还是要重填；
+     * 撤销条是「先办事、事后可反悔」，删除这种高频小动作值这个优化。
+     *
+     * 点掉 / 过期时要把待撤销项清掉，否则用户再删一条时，
+     * 上一条的收尾动作会把新的一条也清没（见 clearUndo 的 expected 参数）。
+     */
+    val pendingUndo = state.pendingUndo
+    LaunchedEffect(pendingUndo) {
+        if (pendingUndo == null) return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = state.undoMessage ?: "已删除",
+            actionLabel = "撤销",
+            withDismissAction = false,
+            duration = SnackbarDuration.Long
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            viewModel.undoDelete()
+        } else {
+            viewModel.clearUndo(pendingUndo)
         }
     }
 
@@ -268,7 +302,8 @@ fun TripDetailScreen(
                                 index = index,
                                 segment = segment,
                                 onClick = { viewModel.openSegmentDialog(segment) },
-                                onDelete = { askDeleteSegmentId = segment.id },
+                                // 行尾垃圾桶直接删，删完底部给一次撤销机会
+                                onDelete = { viewModel.deleteSegment(segment, "第 ${index + 1} 段") },
                                 onToggleReceived = { viewModel.toggleFreightReceived(segment) }
                             )
                         }
@@ -293,7 +328,7 @@ fun TripDetailScreen(
                             ExpenseRowView(
                                 expense = expense,
                                 onClick = { viewModel.openExpenseDialog(expense) },
-                                onDelete = { askDeleteExpenseId = expense.id }
+                                onDelete = { viewModel.deleteExpense(expense) }
                             )
                         }
                     }
@@ -336,18 +371,6 @@ fun TripDetailScreen(
         }
     }
 
-    askDeleteSegmentId?.let { id ->
-        ConfirmDialog(
-            title = "删掉这一段？",
-            text = "删掉后没法恢复。",
-            onConfirm = {
-                askDeleteSegmentId = null
-                viewModel.deleteSegment(id)
-            },
-            onDismiss = { askDeleteSegmentId = null }
-        )
-    }
-
     state.expenseDialog?.let { dialog ->
         ExpenseDialogContent(
             dialog = dialog,
@@ -355,18 +378,6 @@ fun TripDetailScreen(
             onAmountChange = viewModel::onExpenseAmountChange,
             onSave = viewModel::saveExpenseDialog,
             onDismiss = viewModel::closeExpenseDialog
-        )
-    }
-
-    askDeleteExpenseId?.let { id ->
-        ConfirmDialog(
-            title = "删掉这一笔？",
-            text = "删掉后没法恢复。",
-            onConfirm = {
-                askDeleteExpenseId = null
-                viewModel.deleteExpense(id)
-            },
-            onDismiss = { askDeleteExpenseId = null }
         )
     }
 

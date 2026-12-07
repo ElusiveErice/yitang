@@ -56,15 +56,15 @@ app/src/main/assets/regions.txt   内置地名，每行「省|市|区县」，33
 - **录入选城市而不是打字**：出发地 / 目的地点开选择器，省 → 市 → 区县 三级下钻，任意一级都能搜；省份列表里**安徽、湖南、江西排最前**，常用城市（最近 12 个）在最上面；内置 31 省 / 362 市 / 约 3000 区县，搜不到还能直接输入
 - **货物可输入 + 下拉**：手打或点箭头从「装得最多的 5 个」里挑（按装车次数排，不是按最近）
 - 金额一律整元不带小数（真有一角一分才显示，`5000.1` 就是录进了 1 角，不是显示 bug）
-- 软删除整趟（`deletedAt`）；分段和支出是物理删除
+- 软删除整趟（`deletedAt`）；分段和支出是物理删除，但**删完底部给一次「撤销」**，点一下就原样插回原位（连 id、排序号一起），几秒内不点就自然生效
 - 毛利口径：`毛利 = 运费 − 信息费 − 本趟支出`
 
 ## 关键设计约定
 
 1. **金额一律 `Long` 存「分」**，`Money` 值类做运算与格式化，全项目不出现 `Double` 金额。
-2. **资金流向只记「收到没」**：`trip_segments.freightReceived` 一个布尔列，点标签切换。`receivables` / `payments` 两张表仍然留着（早期为「分批收款」设计的），目前没有任何界面写入它们——真要做部分收款时再启用。
+2. **资金流向只记「收到没」**：`trip_segments.freightReceived` 一个布尔列，点标签切换。早期为「分批收款」设计的 `receivables` / `payments` 两张表从来没有界面写入过，已在 v9 直接删掉——真要做部分收款时再重新设计，不背这个空壳。
 3. **按动作保存，不做「整趟大表单」**：改日期、存一段、存一笔各自是独立事务，只写自己那一行。「一次保存写三张表」的老做法已废弃——它会重排分段 id，还会连带删掉挂在分段上的欠款。
-4. **不做 destructive migration**：`AppDatabase.MIGRATIONS` 里已挂五条（1→6），以后每升一版往里加，绝不调 `fallbackToDestructiveMigration()`。
+4. **不做 destructive migration**：`AppDatabase.MIGRATIONS` 里已挂八条（1→9），以后每升一版往里加，绝不调 `fallbackToDestructiveMigration()`。
 5. **利润只在一个地方算**：`ProfitCalculator`，纯函数，已有单元测试覆盖。
 6. **能推导的字段不存库**：日期区间本身就是事实，`trip_segments.sortIndex` 之外没有任何「进度类」列。连「在途 / 已结束」这种推导出来的状态也在 v13 删掉了——推导出来也没人看。
 7. **地名放 assets，不放源码**：3398 条地名写进 Kotlin 会撑大 `<clinit>`（JVM 单方法 64KB 上限），放 `assets/regions.txt` 后在 IO 线程解析一次，界面用 `StateFlow` 拿。
@@ -76,8 +76,6 @@ app/src/main/assets/regions.txt   内置地名，每行「省|市|区县」，33
 | `trips` | 行程总单（一趟） |
 | `trip_segments` | 分段，`tripId` 外键 + `sortIndex` 排序；`weightTon` 是这一车拉了多少吨（0 = 没填）；`freightReceived` 是这段运费收到没 |
 | `expenses` | 支出流水，挂整趟，`segmentId` 预留按段归属 |
-| `receivables` | 应收运费（早期设计，当前没有界面写入） |
-| `payments` | 回款流水（早期设计，当前没有界面写入） |
 
 ## 数据结构演进
 
@@ -91,6 +89,7 @@ app/src/main/assets/regions.txt   内置地名，每行「省|市|区县」，33
 | v6 | `trips` 加 `confirmed`：新建的趟先以 0 落库，点「保存」才变 1、才进列表 | `MIGRATION_5_6`：一条 `ALTER TABLE ADD COLUMN ... DEFAULT 1`，老数据全算已确认 |
 | v7 | `trip_segments` 加 `weightTon`（吨）：这一车拉了多少吨 | `MIGRATION_6_7`：一条 `ALTER TABLE ADD COLUMN weightTon REAL NOT NULL DEFAULT 0` |
 | v8 | `trip_segments` 加 `freightReceived`：这段运费收到没 | `MIGRATION_7_8`：一条 `ALTER TABLE ADD COLUMN freightReceived INTEGER NOT NULL DEFAULT 0`，老数据一律算「未收」 |
+| v9 | 删掉 `receivables`、`payments` 两张表（从来没有任何界面写入过） | `MIGRATION_8_9`：两条 `DROP TABLE`（先子表后父表），没有数据要搬 |
 
 v2 之后：路线不再存在总单上，改由分段推导；欠款不再按货主汇总，改为按趟查看 + 一个总额。
 
@@ -106,6 +105,7 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 | v11 | 分段加 `weightTon`（这一车拉了多少吨，一位小数就够）；弹窗里货物右侧多一个「重量（吨）」输入框，卡片上显示成「棉花 · 32.5 吨」 | 司机记一车拉了多少吨是日常，以前只能写在货名里（「棉花32吨」），既搜不准也统计不了；0 表示没填，界面不显示「0 吨」 |
 | v12 | 每段运费旁加「未收 / 已收」标签，点一下切换，列表页也能点；列表卡片底部加一行「未收 ¥8,000」，详情页账目卡加「其中未收」 | 一趟拉三段、三个货主分别结账，「哪段还没到账」只能靠脑子记。做成一键切换而不是填金额和日期：钱到账那一刻人多半正看着列表，为了标一下再进详情页、再填两个框，成本高到不会有人用；而「收没收到」这个信息量已经足够回答「还该找谁要钱」 |
 | v13 | 删掉「在途 / 已结束」：列表卡片右上角那个位置换成整趟收款状态「未收 ¥6,000.1」/「已收齐」；卡片底部那行未收金额撤掉；详情页账目卡改成一行「收款」。顺带删掉 `TripStatus` 枚举、`Trip.status` 和对应的 TypeConverter | 「这趟跑完了没」司机自己知道，不需要 App 告诉他；同样一个位置，用来显示「这趟的钱到没到」有用得多。状态一删，`Trip.kt` 里那套计算属性和转换器就成了纯摆设，留着只会让后面读代码的人以为它有用 |
+| v14 | 分段 / 支出的删除不再弹「确定要删吗」，改成删完在底部给一条「已删掉第 2 段 · 撤销」，点撤销就把那一行原样插回原来的位置（连 id 和 sortIndex 一起） | 删错一段的代价是重填路线、货物、重量、运费四个框，确认框只能让人多点一下而救不了它。改成一键删 + 几秒后悔期，删对的场景省一次点击，删错的场景真的能救回来 |
 
 ## 代码怎么读（建议顺序）
 
@@ -114,10 +114,10 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 | 顺序 | 文件 | 一句话 |
 | --- | --- | --- |
 | 1 | `core/Money.kt` | 金额为什么是 `Long` 的分，而不是 `Double` |
-| 2 | `data/local/entity/*.kt` | 5 张表的字段，`trips` 是主单，`trip_segments` 是分段 |
+| 2 | `data/local/entity/*.kt` | 3 张表的字段，`trips` 是主单，`trip_segments` 是分段 |
 | 3 | `data/local/model/TripWithDetails.kt` | 一趟 = 主单 + 分段 + 支出，`@Embedded` / `@Relation` |
 | 4 | `data/local/dao/TripDao.kt` | SQL 与 `Flow`，增删改各自只碰一行 |
-| 5 | `data/repository/TripRepository.kt` | 每个用户动作对应一个方法，删段要在同一事务里重排序号 |
+| 5 | `data/repository/TripRepository.kt` | 每个用户动作对应一个方法，删段要在同一事务里重排序号；撤销删除就是「原样插回 + 再排一次」 |
 | 6 | `domain/ProfitCalculator.kt` | 全 App 唯一的利润口径，纯函数 |
 | 7 | `di/AppModule.kt` | 数据库与 DAO 怎么被造出来、为何必须单例 |
 | 8 | `ui/YiTangNavHost.kt` | 只有两个路由，`tripId` 如何自动进 `SavedStateHandle` |
@@ -127,7 +127,7 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 | 12 | `ui/trip/TripDetailScreen.kt` | 日期行、可点的分段/支出行、两个编辑弹窗、三级地名选择器 |
 | 13 | `data/regions/RegionStore.kt` | 地名从 assets 读进来、怎么拼成树、怎么搜、省份怎么排优先级 |
 | 14 | `ui/trip/ReceivedTag.kt` | 「已收 / 未收」标签，两屏共用；点一下就是一个用户动作 |
-| 15 | `data/local/Migrations.kt` | 七次迁移怎么做；为什么加列一条 `ALTER` 就够、删列却要搬五张表 |
+| 15 | `data/local/Migrations.kt` | 八次迁移怎么做；为什么加列一条 `ALTER` 就够、删列却要搬五张表、删表只需两条 `DROP` |
 
 ### 一条数据从「弹窗点保存」到「页面刷新」的完整链路
 
@@ -153,7 +153,7 @@ Android Studio 打开本目录即可（Studio 自带 JBR，不受系统 JAVA_HOM
 
 ## 下一步（按此顺序做）
 
-- **M3** 应收 / 回款 ✅ 已做最简版：每段一个「已收 / 未收」，点一下切换（v12）。分批收款 / 到账日期仍未做
+- **M3** 应收 / 回款 ✅ 已做最简版：每段一个「已收 / 未收」，点一下切换（v12）。分批收款 / 到账日期明确不做——`receivables` / `payments` 两张空表已在 v9 删掉
 - **M4** 车辆档案与保养提醒、里程油耗统计
 - **M5** 备份导出（SAF 存 CSV/JSON）+ 小票拍照（系统相机 + FileProvider）
 
