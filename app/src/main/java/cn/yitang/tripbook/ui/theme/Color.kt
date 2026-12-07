@@ -27,6 +27,15 @@ val UnreceivedRow = Color(0xFFFBE6E3)    // 单段没收到：段落行底
 val ReceivedCard = Color(0xFFF4FAF5)     // 整趟收齐了：卡片底
 val ReceivedRow = Color(0xFFE9F5EB)      // 单段收到了：段落行底
 
+// 暗色主题下同样四档，改成深底 + 亮字。
+// 浅色那套直接搬进暗色界面会变成一块块白斑，上面的浅灰字就看不清了。
+val DarkUnreceivedCard = Color(0xFF2C1F1E)
+val DarkUnreceivedRow = Color(0xFF3E2A27)
+val DarkReceivedCard = Color(0xFF1F2A21)
+val DarkReceivedRow = Color(0xFF2A392C)
+val DarkRedText = Color(0xFFEF9A9A)
+val DarkGreenText = Color(0xFF8CC98F)
+
 val DarkBackground = Color(0xFF101215)
 val DarkSurface = Color(0xFF1B1F24)
 val DarkDivider = Color(0xFF2C3238)

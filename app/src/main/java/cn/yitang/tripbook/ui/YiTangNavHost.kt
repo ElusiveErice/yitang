@@ -5,6 +5,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import cn.yitang.tripbook.ui.settings.SettingsScreen
 import cn.yitang.tripbook.ui.trip.TripDetailScreen
 import cn.yitang.tripbook.ui.trip.TripListScreen
 import kotlinx.serialization.Serializable
@@ -51,6 +52,10 @@ object TripListRoute
 @Serializable
 data class TripDetailRoute(val tripId: Long, val isNew: Boolean = false)
 
+/** 设置页：从列表页右上角齿轮进 */
+@Serializable
+object SettingsRoute
+
 @Composable
 fun YiTangNavHost() {
     // navController 存在 Compose 的 remember 里，屏幕旋转、重组都不会丢
@@ -65,7 +70,8 @@ fun YiTangNavHost() {
                 // 「记一趟」建完记录（未确认）去详情页；点列表里已有的趟，isNew = false
                 onOpenTrip = { tripId, isNew ->
                     navController.navigate(TripDetailRoute(tripId = tripId, isNew = isNew))
-                }
+                },
+                onOpenSettings = { navController.navigate(SettingsRoute) }
             )
         }
 
@@ -77,6 +83,10 @@ fun YiTangNavHost() {
                 // 都不能先出栈再补刀（页面一退 ViewModel 就被清理，协程会被取消）。
                 onBack = { navController.popBackStack() }
             )
+        }
+
+        composable<SettingsRoute> {
+            SettingsScreen(onBack = { navController.popBackStack() })
         }
     }
 }

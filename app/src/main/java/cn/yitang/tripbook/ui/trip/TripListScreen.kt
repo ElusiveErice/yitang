@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -40,15 +42,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import cn.yitang.tripbook.ui.theme.Blue700
-import cn.yitang.tripbook.ui.theme.Green700
-import cn.yitang.tripbook.ui.theme.Red700
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TripListScreen(
     // 建完新趟直接拿到 id，跳详情页（详情页就是编辑页）；isNew 区分「新建」和「看已有的趟」
     onOpenTrip: (tripId: Long, isNew: Boolean) -> Unit,
+    onOpenSettings: () -> Unit,
     viewModel: TripListViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -57,6 +57,15 @@ fun TripListScreen(
         topBar = {
             TopAppBar(
                 title = { Text("一趟") },
+                actions = {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = "设置",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
@@ -182,6 +191,7 @@ private fun TripCard(
             Spacer(modifier = Modifier.height(10.dp))
 
             // 底部：合计
+            val sc = statusColors()
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.Bottom
@@ -194,7 +204,8 @@ private fun TripCard(
                 MoneyColumn(
                     label = "毛利",
                     value = (if (item.profitNegative) "-¥" else "¥") + item.profitText.removePrefix("-"),
-                    valueColor = if (item.profitNegative) Red700 else Green700,
+                    // 亏钱用红、挣钱用绿；亮暗两套色跟着主题走，暗色下才不会糊成一块
+                    valueColor = if (item.profitNegative) sc.unreceivedText else sc.receivedText,
                     modifier = Modifier.weight(1f)
                 )
                 Text(

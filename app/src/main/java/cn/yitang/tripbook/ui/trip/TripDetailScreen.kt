@@ -80,8 +80,6 @@ import cn.yitang.tripbook.data.regions.CityNode
 import cn.yitang.tripbook.data.regions.ProvinceNode
 import cn.yitang.tripbook.data.regions.searchRegions
 import cn.yitang.tripbook.ui.theme.Blue700
-import cn.yitang.tripbook.ui.theme.Green700
-import cn.yitang.tripbook.ui.theme.Red700
 import java.time.LocalDate
 
 /**
@@ -336,7 +334,7 @@ fun TripDetailScreen(
                     item {
                         Spacer(modifier = Modifier.height(8.dp))
                         TextButton(onClick = { askDeleteTrip = true }) {
-                            Text("删除这一趟", color = Red700)
+                            Text("删除这一趟", color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -386,7 +384,7 @@ fun TripDetailScreen(
             title = "这趟还没保存",
             text = "离开的话，刚填的分段和支出都会丢掉。",
             confirmText = "离开",
-            confirmColor = Red700,
+            confirmColor = MaterialTheme.colorScheme.error,
             dismissText = "取消",
             onConfirm = {
                 askLeave = false
@@ -514,6 +512,7 @@ private fun MoneyCard(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
+        val sc = statusColors()
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -522,9 +521,9 @@ private fun MoneyCard(
             // 紧跟在运费合计下面：对完总数，下一行就是「这钱到手了没」
             if (hasFreight) {
                 if (unreceivedText.isEmpty()) {
-                    AmountLine("收款", "已收齐", valueColor = Green700)
+                    AmountLine("收款", "已收齐", valueColor = sc.receivedText)
                 } else {
-                    AmountLine("收款", "未收 $unreceivedText", valueColor = Red700)
+                    AmountLine("收款", "未收 $unreceivedText", valueColor = sc.unreceivedText)
                 }
             }
             AmountLine("信息费", infoFeeText)
@@ -536,7 +535,7 @@ private fun MoneyCard(
                 Text(
                     text = profitText,
                     style = MaterialTheme.typography.titleLarge,
-                    color = if (profitNegative) Red700 else Green700
+                    color = if (profitNegative) sc.unreceivedText else sc.receivedText
                 )
             }
         }
@@ -947,7 +946,7 @@ private fun SegmentDialogContent(
                     Text(
                         text = dialog.error,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Red700
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
             }
@@ -1004,7 +1003,7 @@ private fun ExpenseDialogContent(
                     Text(
                         text = dialog.error,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Red700
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
             }
@@ -1220,18 +1219,20 @@ private fun ConfirmDialog(
     title: String,
     text: String,
     confirmText: String = "删除",
-    confirmColor: Color = Red700,
+    confirmColor: Color = Color.Unspecified,
     dismissText: String = "算了",
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    // 危险操作的红色跟着主题走：暗色主题下用更亮的浅红，深红铺在深底上根本看不见
+    val dangerColor = if (confirmColor == Color.Unspecified) MaterialTheme.colorScheme.error else confirmColor
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text(confirmText, color = confirmColor) }
+            TextButton(onClick = onConfirm) { Text(confirmText, color = dangerColor) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(dismissText) }
