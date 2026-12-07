@@ -1,8 +1,25 @@
 package cn.yitang.tripbook.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import cn.yitang.tripbook.ui.settings.SettingsScreen
@@ -37,7 +54,14 @@ import kotlinx.serialization.Serializable
  * 看的时候不能改，改的时候又看不到账。
  * 现在编辑能力全部并进详情页（改日期、弹窗改分段、弹窗记支出），
  * 记一趟 = 先插一条空记录，然后进详情页边看边填。
+ *
+ * 【v18：主页面改用底栏导航】
+ * 之前设置是从列表右上角齿轮「压栈」进去的，等于把设置当成列表的子页面。
+ * 可设置和列表是平级的两件事，以后还要加统计——三四个平级页面挂在底栏上，
+ * 用户不用记「东西藏在哪个齿轮里」，也省掉了每次进出都走一遍返回栈。
+ * 详情仍然压栈、并让底栏消失：跑一趟的详情是「深入」，不是并列。
  */
+
 @Serializable
 object TripListRoute
 
@@ -52,7 +76,7 @@ object TripListRoute
 @Serializable
 data class TripDetailRoute(val tripId: Long, val isNew: Boolean = false)
 
-/** 设置页：从列表页右上角齿轮进 */
+/** 设置页：底栏第二个 tab */
 @Serializable
 object SettingsRoute
 
@@ -61,32 +85,103 @@ fun YiTangNavHost() {
     // navController 存在 Compose 的 remember 里，屏幕旋转、重组都不会丢
     val navController = rememberNavController()
 
-    NavHost(
-        navController = navController,
-        startDestination = TripListRoute
-    ) {
-        composable<TripListRoute> {
-            TripListScreen(
-                // 「记一趟」建完记录（未确认）去详情页；点列表里已有的趟，isNew = false
-                onOpenTrip = { tripId, isNew ->
-                    navController.navigate(TripDetailRoute(tripId = tripId, isNew = isNew))
-                },
-                onOpenSettings = { navController.navigate(SettingsRoute) }
-            )
+    // 当前停在哪个页面。底栏要知道「现在亮哪一项」，也要知道「该不该出现」
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val destination = backStackEntry?.destination
+
+    // 只在两个主页面显示底栏。进详情页时整屏让出去——
+    // 详情页底下是「删除这一趟」这类动作，再压一条导航栏会挤，也容易误触
+    val showBottomBar = destination == null ||
+        destination.hasRoute<TripListRoute>() ||
+        destination.hasRoute<SettingsRoute>()
+
+    // 用 Column 而不是再套一层 Scaffold：底栏自己会处理系统导航条的留白，
+    // NavHost 用 weight 占掉剩下的高度，页面就自然不会被底栏盖住
+    Column(modifier = Modifier.fillMaxSize()) {
+        NavHost(
+            navController = navController,
+            startDestination = TripListRoute,
+            modifier = Modifier.weight(1f)
+        ) {
+            composable<TripListRoute> {
+                TripListScreen(
+                    // 「记一趟」建完记录（未确认）去详情页；点列表里已有的趟，isNew = false
+                    onOpenTrip = { tripId, isNew ->
+                        navController.navigate(TripDetailRoute(tripId = tripId, isNew = isNew))
+                    }
+                )
+            }
+
+            composable<TripDetailRoute> { tripBackStackEntry ->
+                val route = tripBackStackEntry.toRoute<TripDetailRoute>()
+                TripDetailScreen(
+                    tripId = route.tripId,
+                    // 返回 / 确定 都由详情页决定：确定要先写库，丢弃要先删库，
+                    // 都不能先出栈再补刀（页面一退 ViewModel 就被清理，协程会被取消）。
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable<SettingsRoute> {
+                SettingsScreen()
+            }
         }
 
-        composable<TripDetailRoute> { backStackEntry ->
-            val route = backStackEntry.toRoute<TripDetailRoute>()
-            TripDetailScreen(
-                tripId = route.tripId,
-                // 返回 / 确定 都由详情页决定：确定要先写库，丢弃要先删库，
-                // 都不能先出栈再补刀（页面一退 ViewModel 就被清理，协程会被取消）。
-                onBack = { navController.popBackStack() }
+        if (showBottomBar) {
+            // 默认的选中指示块取 secondaryContainer，这套主题里没定它，会落回 M3 的淡紫——
+            // 全 App 只有蓝、红、绿三种颜色，底栏突然冒一块紫就很跳。显式改成主色的浅色版
+            val itemColors = NavigationBarItemDefaults.colors(
+                selectedIconColor = MaterialTheme.colorScheme.primary,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+                // 用主色的半透明版而不是 primaryContainer：
+                // 亮色下 Blue50 还行，暗色下 Blue900 会变成一块饱和蓝，比列表还抢眼。
+                // 半透明叠在底栏底色上，两种主题都会自然淡下去
+                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(
+                    selected = destination == null || destination.hasRoute<TripListRoute>(),
+                    onClick = { navController.switchTab(TripListRoute) },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.List,
+                            contentDescription = null
+                        )
+                    },
+                    label = { Text("清单") },
+                    colors = itemColors
+                )
+                // 以后加统计页就在这中间插一项，两边不用动
+                NavigationBarItem(
+                    selected = destination?.hasRoute<SettingsRoute>() == true,
+                    onClick = { navController.switchTab(SettingsRoute) },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = null
+                        )
+                    },
+                    label = { Text("设置") },
+                    colors = itemColors
+                )
+            }
         }
+    }
+}
 
-        composable<SettingsRoute> {
-            SettingsScreen(onBack = { navController.popBackStack() })
-        }
+/**
+ * 切 tab 的标准三步，缺一步就会出问题：
+ *  - popUpTo(起点) + saveState：离开的 tab 整个出栈，但状态存下来，
+ *    否则点几次底栏，返回栈里就叠几个列表页，按返回要按好几下才退出 App
+ *  - launchSingleTop：连点同一个 tab 不会又压一层
+ *  - restoreState：切回来时列表滚动位置、展开状态还在原地
+ */
+private fun <T : Any> NavHostController.switchTab(route: T) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
     }
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,12 +20,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,7 +47,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun TripListScreen(
     // 建完新趟直接拿到 id，跳详情页（详情页就是编辑页）；isNew 区分「新建」和「看已有的趟」
     onOpenTrip: (tripId: Long, isNew: Boolean) -> Unit,
-    onOpenSettings: () -> Unit,
     viewModel: TripListViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -58,11 +56,16 @@ fun TripListScreen(
             TopAppBar(
                 title = { Text("一趟") },
                 actions = {
-                    IconButton(onClick = onOpenSettings) {
+                    // 记一趟是整个 App 唯一的入口动作，一直给到右上角，
+                    // 比原来右下角的悬浮按钮更顺手：单手拿手机时拇指够得到，
+                    // 也不挡列表最后一张卡
+                    IconButton(onClick = {
+                        viewModel.createTrip(onCreated = { id -> onOpenTrip(id, true) })
+                    }) {
                         Icon(
-                            imageVector = Icons.Filled.Settings,
-                            contentDescription = "设置",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "记一趟",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 },
@@ -71,13 +74,8 @@ fun TripListScreen(
                 )
             )
         },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { viewModel.createTrip(onCreated = { id -> onOpenTrip(id, true) }) },
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("记一趟") }
-            )
-        }
+        // 底下那条导航栏由外层负责留白，这里再补一次就会在列表底部多空一截
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
         when {
             state.loading -> Box(
@@ -97,7 +95,7 @@ fun TripListScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = 8.dp,
-                    bottom = 96.dp
+                    bottom = 24.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -319,7 +317,7 @@ private fun EmptyTrips(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
-                text = "点右下角「记一趟」，从出门到回家整趟记一条",
+                text = "点右上角的 +，从出门到回家整趟记一条",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
