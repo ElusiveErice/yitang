@@ -229,11 +229,12 @@ private fun SegmentLineRow(
             .padding(start = 8.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 序号用主题蓝，和右侧数字拉开层次
+        // 序号用中性灰：一段一行的底色已经在表达状态了，序号只是计数，
+        // 再用主题蓝就是第三种颜色，红绿之外还多一个抢眼的东西
         Text(
             text = "${index + 1}",
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(18.dp)
         )
         Column(modifier = Modifier.weight(1f)) {

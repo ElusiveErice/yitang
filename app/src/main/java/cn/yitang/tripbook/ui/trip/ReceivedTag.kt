@@ -14,8 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import cn.yitang.tripbook.ui.theme.Blue700
 import cn.yitang.tripbook.ui.theme.Green700
+import cn.yitang.tripbook.ui.theme.Red700
 import cn.yitang.tripbook.ui.theme.ReceivedCard
 import cn.yitang.tripbook.ui.theme.ReceivedRow
 import cn.yitang.tripbook.ui.theme.UnreceivedCard
@@ -29,10 +29,11 @@ import cn.yitang.tripbook.ui.theme.UnreceivedRow
  * 点错了再点一下回去。
  *
  * 【颜色为什么这么配】
- * - 未收：蓝色系。蓝色在这个 App 里一直表示「还挂着、没结束」（在途标签就是它），
- *   而不是表示错误——没收到钱不是出错，只是还没到。
+ * - 未收：红色系（v16 从蓝改红）。没收到钱是这个 App 里唯一「还欠着」的事，
+ *   要让它在列表里冒出来；蓝色原来那套「还在进行中」的说法，司机看着不够急。
+ *   选的是很淡的红底 + 深红字，不是报警红，整屏铺开也不刺眼。
  * - 已收：绿色系，和毛利那个绿一致，都是「到手了」。
- * - 标签底是白：v15 给段落行和卡片上了底色之后再发现，淡蓝标签铺在淡蓝行上几乎融进去了，
+ * - 标签底是白：v15 给段落行和卡片上了底色之后再发现，浅色标签铺在同色行上几乎融进去了，
  *   白底反而把两个字托了出来，读起来更像一个可以点的按钮。
  *
  * 高度锁 28dp：标签里只有两个字，纯靠内边距撑起来会太矮，点起来费劲；
@@ -57,7 +58,7 @@ fun ReceivedTag(
         Text(
             text = if (received) "已收" else "未收",
             style = MaterialTheme.typography.bodySmall,
-            color = if (received) Green700 else Blue700
+            color = if (received) Green700 else Red700
         )
     }
 }
@@ -90,7 +91,7 @@ fun ReceivedSummaryTag(
         Text(
             text = if (allReceived) "已收齐" else "未收 ¥$unreceivedText",
             style = MaterialTheme.typography.bodySmall,
-            color = if (allReceived) Green700 else Blue700
+            color = if (allReceived) Green700 else Red700
         )
     }
 }

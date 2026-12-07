@@ -524,7 +524,7 @@ private fun MoneyCard(
                 if (unreceivedText.isEmpty()) {
                     AmountLine("收款", "已收齐", valueColor = Green700)
                 } else {
-                    AmountLine("收款", "未收 $unreceivedText", valueColor = Blue700)
+                    AmountLine("收款", "未收 $unreceivedText", valueColor = Red700)
                 }
             }
             AmountLine("信息费", infoFeeText)
@@ -599,7 +599,8 @@ private fun SegmentRowView(
             Text(
                 text = "${index + 1}",
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary
+                // 和列表页一致：序号用中性灰，别和红绿抢
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
