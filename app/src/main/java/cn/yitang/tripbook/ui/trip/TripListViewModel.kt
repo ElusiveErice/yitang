@@ -2,57 +2,111 @@ package cn.yitang.tripbook.ui.trip
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cn.yitang.tripbook.data.local.model.TripWithDetails
 import cn.yitang.tripbook.data.repository.TripRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import javax.inject.Inject
+
+/** 月份筛选里的一个选项，key = "2026-12" */
+data class MonthOption(val key: String, val label: String)
+
+/**
+ * 列表页当前的筛选条件。
+ *
+ * 【为什么搜索词也在里面】
+ * 搜索和筛选在用户眼里是同一件事：都是「把列表缩小到我关心的那几条」。
+ * 分成两套状态，就会出现「清了筛选还留着搜索词」这种半清不净的状态。
+ */
+data class ListFilter(
+    val query: String = "",
+    val onlyUnreceived: Boolean = false,
+    /** null = 不限月份 */
+    val monthKey: String? = null
+) {
+    /** 有没有任何一个条件生效，用来决定漏斗图标要不要变色 */
+    val active: Boolean get() = query.isNotBlank() || onlyUnreceived || monthKey != null
+}
 
 /**
  * 列表页的状态。
- * 只有一个 loading 标志 + 一个已经算好的展示列表——
  * 界面层拿到什么就画什么，不做任何计算。
  */
 data class TripListUiState(
     val loading: Boolean = true,
-    val items: List<TripListItem> = emptyList()
+    val items: List<TripListItem> = emptyList(),
+    val filter: ListFilter = ListFilter(),
+    /** 可选的月份：只列真有记录的月份，最近 12 个 */
+    val months: List<MonthOption> = emptyList(),
+    /** 库里一条记录都没有。要跟「筛完没结果」分开：前者该引导记账，后者该提示换个条件 */
+    val empty: Boolean = false
 )
 
 /**
  * 列表页的 ViewModel。
  *
  * 【这个类为什么这么短】
- * 因为它是「纯转换」：数据库变了 → 重新算一遍展示数据 → 推给界面。
- * 没有用户操作需要处理，所以没有一行事件处理代码。
+ * 因为它是「纯转换」：数据库变了、或者筛选条件变了 → 重新算一遍展示数据 → 推给界面。
  *
  * 【关键在 stateIn 这一句】
- * - map：把数据库的 TripWithDetails 转成界面要的 TripListItem（运费、毛利都算好）
+ * - combine：数据库 + 筛选条件，任意一个变就重算
  * - stateIn：把「冷流」变成「热流」（StateFlow），并且缓存最新值
  * - WhileSubscribed(5_000)：没有订阅者超过 5 秒就暂停上游查询。
  *   为什么要留 5 秒？因为横竖屏切换、页面跳转时会有短暂的无订阅间隙，
  *   立刻停止的话会白白重查一次数据库、界面还会闪一下 loading。
  * - initialValue：第一帧立即有值可画，不用等数据库返回。
+ *
+ * 【为什么筛选在内存里做，不加 SQL】
+ * 一年几百趟，全读进内存再筛一次是毫秒级的；走 SQL 就得给「搜索词、只看未收、月份」
+ * 拼一段动态 WHERE，还要把 `freightReceived` 的判断搬进 SQL——那套口径在
+ * ProfitCalculator 里已经有一份了，写第二份迟早对不上。
  */
 @HiltViewModel
 class TripListViewModel @Inject constructor(
     private val repository: TripRepository
 ) : ViewModel() {
 
-    val uiState: StateFlow<TripListUiState> = repository.observeTrips()
-        .map { trips ->
+    private val filter = MutableStateFlow(ListFilter())
+
+    val uiState: StateFlow<TripListUiState> =
+        combine(repository.observeTrips(), filter) { trips, f ->
+            // 月份选项从全部数据里长出来，不受当前筛选影响——否则筛过一次，可选项就只剩筛完的那几个月
+            val months = trips
+                .map { it.trip.departDate.monthKey() to it.trip.departDate.monthLabel() }
+                .distinctBy { it.first }
+                .sortedByDescending { it.first }
+                .take(12)
+                .map { MonthOption(key = it.first, label = it.second) }
+
             TripListUiState(
                 loading = false,
-                items = trips.map { it.toListItem() }
+                items = trips.filter { it.matches(f) }.map { it.toListItem() },
+                filter = f,
+                months = months,
+                empty = trips.isEmpty()
             )
-        }
-        .stateIn(
+        }.stateIn(
             scope = viewModelScope,                       // 跟随 ViewModel 生命周期，销毁时自动取消
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = TripListUiState()              // 默认 loading = true
         )
+
+    fun setQuery(query: String) = filter.update { it.copy(query = query) }
+
+    fun toggleOnlyUnreceived() = filter.update { it.copy(onlyUnreceived = !it.onlyUnreceived) }
+
+    /** 传 null 表示「不限月份」 */
+    fun setMonth(monthKey: String?) = filter.update { it.copy(monthKey = monthKey) }
+
+    /** 只清弹窗里的两个条件，不动搜索框——搜索框自己带清除按钮 */
+    fun clearSheetFilter() = filter.update { it.copy(onlyUnreceived = false, monthKey = null) }
 
     /**
      * 点「记一趟」：先落一条只有今天日期的记录，拿到 id 再跳详情页。
@@ -62,7 +116,7 @@ class TripListViewModel @Inject constructor(
      * 没有 tripId 就无处可写。所以先建记录，详情页就是编辑页。
      *
      * 【v10：这条记录是 confirmed = false 的，列表查不到】
-     * 详情页点了右上角「确定」才翻成 1；没点就退出，详情页会把它物理删掉。
+     * 详情页点了右上角「保存」才翻成 1；没点就退出，详情页会把它物理删掉。
      */
     fun createTrip(onCreated: (Long) -> Unit) {
         viewModelScope.launch {
@@ -87,3 +141,33 @@ class TripListViewModel @Inject constructor(
         }
     }
 }
+
+/**
+ * 一趟是否满足筛选条件。
+ *
+ * 【搜索只匹配三样东西：出发地、目的地、货物】
+ * 因为这三样是父亲会在脑子里复述的信息（「上个月往长沙那趟」「拉棉花那些」）。
+ * 不去匹配金额和备注：数字记不住，没人会输入「8000」去找一趟。
+ */
+private fun TripWithDetails.matches(f: ListFilter): Boolean {
+    if (f.monthKey != null && trip.departDate.monthKey() != f.monthKey) return false
+
+    if (f.onlyUnreceived) {
+        val owes = segments.any { it.freightCents > 0L && !it.freightReceived }
+        if (!owes) return false
+    }
+
+    val q = f.query.trim()
+    if (q.isEmpty()) return true
+    return segments.any { seg ->
+        seg.fromPlace.contains(q, ignoreCase = true) ||
+            seg.toPlace.contains(q, ignoreCase = true) ||
+            seg.cargoName.contains(q, ignoreCase = true)
+    }
+}
+
+/** "2026-12"，字典序正好等于时间序 */
+private fun LocalDate.monthKey(): String = "%04d-%02d".format(year, monthValue)
+
+/** 月份选项上显示的字 */
+private fun LocalDate.monthLabel(): String = "${year}年${monthValue}月"
