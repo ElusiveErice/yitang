@@ -52,7 +52,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -196,7 +196,7 @@ fun TripDetailScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            CenterAlignedTopAppBar(
                 title = { Text("这一趟") },
                 navigationIcon = {
                     IconButton(onClick = requestExit) {
@@ -210,7 +210,8 @@ fun TripDetailScreen(
                         TextButton(onClick = { viewModel.saveAndExit(onBack) }) {
                             Text(
                                 text = "保存",
-                                color = Blue700,
+                                // 原来写死 Blue700，暗色主题下是深蓝压在深底上，几乎看不见
+                                color = MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )

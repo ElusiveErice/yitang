@@ -150,7 +150,7 @@ fun YiTangNavHost() {
                             contentDescription = null
                         )
                     },
-                    label = { Text("清单") },
+                    label = { Text("账本") },
                     colors = itemColors
                 )
                 // 以后加统计页就在这中间插一项，两边不用动

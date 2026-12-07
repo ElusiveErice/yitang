@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -30,7 +31,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,8 +53,10 @@ fun TripListScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("一趟") },
+            // 标题居中（微信那种）：左右两个按钮各占一头，标题在正中间，
+            // 视线不用横着扫。顶栏文案和底栏 tab 用同一个词，免得同一个页面两个名字
+            CenterAlignedTopAppBar(
+                title = { Text("账本") },
                 actions = {
                     // 记一趟是整个 App 唯一的入口动作，一直给到右上角，
                     // 比原来右下角的悬浮按钮更顺手：单手拿手机时拇指够得到，
