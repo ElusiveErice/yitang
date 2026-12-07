@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +24,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import cn.yitang.tripbook.ui.settings.SettingsScreen
+import cn.yitang.tripbook.ui.stats.StatsScreen
 import cn.yitang.tripbook.ui.trip.TripDetailScreen
 import cn.yitang.tripbook.ui.trip.TripListScreen
 import kotlinx.serialization.Serializable
@@ -76,9 +78,13 @@ object TripListRoute
 @Serializable
 data class TripDetailRoute(val tripId: Long, val isNew: Boolean = false)
 
-/** 设置页：底栏第二个 tab */
+/** 设置页：底栏第三个 tab */
 @Serializable
 object SettingsRoute
+
+/** 统计页：底栏中间那一格 */
+@Serializable
+object StatsRoute
 
 @Composable
 fun YiTangNavHost() {
@@ -89,10 +95,11 @@ fun YiTangNavHost() {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
 
-    // 只在两个主页面显示底栏。进详情页时整屏让出去——
+    // 只在三个主页面显示底栏。进详情页时整屏让出去——
     // 详情页底下是「删除这一趟」这类动作，再压一条导航栏会挤，也容易误触
     val showBottomBar = destination == null ||
         destination.hasRoute<TripListRoute>() ||
+        destination.hasRoute<StatsRoute>() ||
         destination.hasRoute<SettingsRoute>()
 
     // 用 Column 而不是再套一层 Scaffold：底栏自己会处理系统导航条的留白，
@@ -125,6 +132,10 @@ fun YiTangNavHost() {
             composable<SettingsRoute> {
                 SettingsScreen()
             }
+
+            composable<StatsRoute> {
+                StatsScreen()
+            }
         }
 
         if (showBottomBar) {
@@ -153,7 +164,19 @@ fun YiTangNavHost() {
                     label = { Text("账本") },
                     colors = itemColors
                 )
-                // 以后加统计页就在这中间插一项，两边不用动
+                // 中间这一格是统计：从「看过账」到「看总数」，是同一件事的两个角度
+                NavigationBarItem(
+                    selected = destination?.hasRoute<StatsRoute>() == true,
+                    onClick = { navController.switchTab(StatsRoute) },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Filled.BarChart,
+                            contentDescription = null
+                        )
+                    },
+                    label = { Text("统计") },
+                    colors = itemColors
+                )
                 NavigationBarItem(
                     selected = destination?.hasRoute<SettingsRoute>() == true,
                     onClick = { navController.switchTab(SettingsRoute) },
