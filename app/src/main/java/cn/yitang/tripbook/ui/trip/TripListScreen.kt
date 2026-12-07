@@ -12,16 +12,21 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -31,11 +36,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.yitang.tripbook.data.repository.TripRepository
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,6 +68,9 @@ fun TripListScreen(
     viewModel: TripListViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // 回收站是整页共用的一层：列表底部有入口，全空的时候也有入口，
+    // 状态放在这里而不是放在某个分支里，两处入口才能打开同一个弹层
+    var showTrash by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -97,9 +109,17 @@ fun TripListScreen(
             }
 
             // 「一条都没记过」和「筛完没结果」是两件事：前者要教怎么开始，后者要提示换个条件
-            state.empty -> EmptyTrips(
-                modifier = Modifier.fillMaxSize().padding(padding)
-            )
+            state.empty -> Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                EmptyTrips(modifier = Modifier.weight(1f))
+                // 全删光了也要留一条回去的路，否则「最近删除」就成了一张空头支票
+                if (state.deleted.isNotEmpty()) {
+                    TrashEntry(
+                        count = state.deleted.size,
+                        onClick = { showTrash = true },
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
+                }
+            }
 
             else -> Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                 FilterRow(
@@ -128,10 +148,28 @@ fun TripListScreen(
                                 onToggleReceived = viewModel::setFreightReceived
                             )
                         }
+                        // 入口放列表最末尾：需要它的人是「刚删完发现删错了」，
+                        // 那一刻他就在列表里，往下滑就能找到；平时它也不占视线
+                        if (state.deleted.isNotEmpty()) {
+                            item(key = "trash-entry") {
+                                TrashEntry(
+                                    count = state.deleted.size,
+                                    onClick = { showTrash = true }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showTrash) {
+        TrashSheet(
+            items = state.deleted,
+            onRestore = viewModel::restoreTrip,
+            onDismiss = { showTrash = false }
+        )
     }
 }
 
@@ -184,7 +222,17 @@ private fun FilterRow(
                         showMonth = false
                     }
                 )
+                // 月份不封上限：用得越久，早年那几个月的账也得能翻到。
+                // 跨年之后一屏里会出现两个「12月」，所以按年份加一行小标题，
+                // 只有真的跨了年才加——否则只有一年的数据时白多一行
+                val multiYear = state.months.map { it.key.take(4) }.distinct().size > 1
+                var lastYear = ""
                 state.months.forEach { month ->
+                    val year = month.key.take(4)
+                    if (multiYear && year != lastYear) {
+                        MenuGroupLabel(text = "${year}年")
+                        lastYear = year
+                    }
                     FilterMenuItem(
                         text = month.label,
                         selected = state.filter.monthKey == month.key,
@@ -298,6 +346,21 @@ private fun FilterPill(
     }
 }
 
+/**
+ * 下拉菜单里的小标题（年份）。不可点，只负责把长列表分段。
+ * 左右缩进和菜单项的文字起点对齐，不额外拉一条分割线——
+ * 菜单里再加线，视觉上会碎成好几块。
+ */
+@Composable
+private fun MenuGroupLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp)
+    )
+}
+
 @Composable
 private fun FilterMenuItem(
     text: String,
@@ -328,6 +391,127 @@ private fun NoMatch(modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+/**
+ * 「最近删除」的入口：一行浅色小字，不抢列表的视线。
+ *
+ * 为什么要留这么一个入口：
+ * 删除这趟的确认框写着「账目记录会保留」，删之前人是放心的；
+ * 可删完才发现列表里再也找不到它，那句话就成了空话。
+ * 软删除的数据一直在库里，缺的只是这个能看见的口子。
+ */
+@Composable
+private fun TrashEntry(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.DeleteOutline,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "最近删除 $count 趟",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Icon(
+            imageVector = Icons.Filled.ChevronRight,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.outline
+        )
+    }
+}
+
+/**
+ * 回收站弹层。
+ *
+ * 只给「日期 + 几段 + 还原」三样东西。这里不是账本，
+ * 是「刚才删错的那一趟在里面吗」，多放金额和路线反而要人多看一眼才能确认。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrashSheet(
+    items: List<DeletedTripItem>,
+    onRestore: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                text = "最近删除",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "删掉满 ${TripRepository.TRASH_KEEP_DAYS} 天的会自动清掉",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (items.isEmpty()) {
+                Text(
+                    text = "空的",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                )
+            } else {
+                // 不用 LazyColumn：这里的条数上限就是「30 天内删过几趟」，几十条顶天，
+                // 一个可滚动的 Column 更简单，也不用处理嵌套滚动
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    items.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.dateText,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = item.segmentText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = { onRestore(item.id) }) {
+                                Text("还原")
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

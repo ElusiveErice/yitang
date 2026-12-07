@@ -104,6 +104,50 @@ interface TripDao {
     @Query("UPDATE trips SET confirmed = 1, updatedAt = :now WHERE id = :tripId")
     suspend fun confirmTrip(tripId: Long, now: Long = System.currentTimeMillis())
 
+    // ---------- 最近删除（v26） ----------
+
+    /**
+     * 「最近删除」列表：被软删除、但还没被清理掉的趟。
+     *
+     * 带上 confirmed = 1，是因为未确认的草稿根本不算一趟账，
+     * 它走了 discardTrip 的物理删除，本来也不会留在这个列表里；
+     * 这一条只是防止历史数据里出现「草稿 + 被删」这种不该存在的组合。
+     *
+     * 按 deletedAt 倒序：刚删的排最前，误删的那一刻要找的一定是它。
+     */
+    @Transaction
+    @Query(
+        "SELECT * FROM trips WHERE deletedAt IS NOT NULL AND confirmed = 1 " +
+            "ORDER BY deletedAt DESC"
+    )
+    fun observeDeletedTrips(): Flow<List<TripWithDetails>>
+
+    /**
+     * 从「最近删除」里捞回来：把时间戳清空，这趟就重新出现在列表里。
+     *
+     * 条件里带 `deletedAt IS NOT NULL`：只恢复真的被删过的行，
+     * 万一 id 传错、指向一条正常的趟，也不会把它「恢复」成什么奇怪状态。
+     *
+     * 分段和支出从来没被删过（软删除只碰主单），所以恢复是完整的一趟。
+     */
+    @Query(
+        "UPDATE trips SET deletedAt = NULL, updatedAt = :now " +
+            "WHERE id = :tripId AND deletedAt IS NOT NULL"
+    )
+    suspend fun restoreTrip(tripId: Long, now: Long = System.currentTimeMillis())
+
+    /**
+     * 清理：把删除超过保留期的趟真正删掉。
+     *
+     * 这里必须物理删——留着就是在为「已经不可能再恢复」的数据付存储和备份体积。
+     * `trip_segments` / `expenses` 的外键带 ON DELETE CASCADE，
+     * 删主单会把它的分段和支出一起带走，不需要手动删子表。
+     *
+     * 返回删掉的行数，只用于日志，界面不依赖它。
+     */
+    @Query("DELETE FROM trips WHERE deletedAt IS NOT NULL AND deletedAt < :before")
+    suspend fun purgeDeletedBefore(before: Long): Int
+
     // ---------- 分段 ----------
 
     @Insert

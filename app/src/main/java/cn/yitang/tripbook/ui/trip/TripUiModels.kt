@@ -55,6 +55,29 @@ data class TripListItem(
 )
 
 /**
+ * 「最近删除」里的一条。
+ *
+ * 只放两项：什么时候跑的、几段。够人认出「是不是这趟」就行——
+ * 这里不是账本，是回收站，多的数字只会让「还原」这个动作显得犹豫。
+ */
+data class DeletedTripItem(
+    val id: Long,
+    /** "12-02 — 12-04"，跟列表卡片同一套格式，才能一眼对上 */
+    val dateText: String,
+    val segmentText: String
+)
+
+/** 实体 → 回收站里的一条 */
+fun TripWithDetails.toDeletedItem(): DeletedTripItem = DeletedTripItem(
+    id = trip.id,
+    dateText = buildString {
+        append(trip.departDate.cnShort())
+        trip.returnDate?.let { append(" — ").append(it.cnShort()) }
+    },
+    segmentText = "${segments.size} 段"
+)
+
+/**
  * 实体 → 展示模型的转换。
  * 这是一个扩展函数：调用点写 `detail.toListItem()`，读起来像实体自己的方法。
  */

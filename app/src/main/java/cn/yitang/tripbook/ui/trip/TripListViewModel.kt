@@ -45,12 +45,14 @@ data class TripListUiState(
     val loading: Boolean = true,
     val items: List<TripListItem> = emptyList(),
     val filter: ListFilter = ListFilter(),
-    /** 可选的月份：只列真有记录的月份，最近 12 个 */
+    /** 可选的月份：只列真有记录的月份，有多少列多少 */
     val months: List<MonthOption> = emptyList(),
     /** 可选的城市：从已经录过的分段里长出来，按跑过的次数从多到少 */
     val cities: List<String> = emptyList(),
     /** 库里一条记录都没有。要跟「筛完没结果」分开：前者该引导记账，后者该提示换个条件 */
-    val empty: Boolean = false
+    val empty: Boolean = false,
+    /** 「最近删除」里的趟，空列表时界面上不出现入口 */
+    val deleted: List<DeletedTripItem> = emptyList()
 )
 
 /**
@@ -79,15 +81,27 @@ class TripListViewModel @Inject constructor(
 
     private val filter = MutableStateFlow(ListFilter())
 
+    init {
+        // 「最近删除」只留 30 天：开机（= 列表页第一次被创建）时清一次过期数据。
+        // 不做定时任务——这个 App 没有常驻后台的理由，一次启动清一次就够，
+        // 而且这条 DELETE 是幂等的，ViewModel 重建多跑几次也没有副作用。
+        viewModelScope.launch {
+            runCatching { repository.purgeTrash() }
+        }
+    }
+
     val uiState: StateFlow<TripListUiState> =
-        combine(repository.observeTrips(), filter) { trips, f ->
+        combine(
+            repository.observeTrips(),
+            repository.observeDeletedTrips(),
+            filter
+        ) { trips, deleted, f ->
             // 月份和城市选项都从全部数据里长出来，不受当前筛选影响——
             // 否则筛过一次，可选项就只剩筛完的那几个月/几个城市，再也选不回去了
             val months = trips
                 .map { it.trip.departDate.monthKey() to it.trip.departDate.monthLabel() }
                 .distinctBy { it.first }
                 .sortedByDescending { it.first }
-                .take(12)
                 .map { MonthOption(key = it.first, label = it.second) }
 
             // 城市按「跑过多少次」排：常跑的地方排前面，选起来少滑一屏
@@ -106,7 +120,8 @@ class TripListViewModel @Inject constructor(
                 filter = f,
                 months = months,
                 cities = cities,
-                empty = trips.isEmpty()
+                empty = trips.isEmpty(),
+                deleted = deleted.map { it.toDeletedItem() }
             )
         }.stateIn(
             scope = viewModelScope,                       // 跟随 ViewModel 生命周期，销毁时自动取消
@@ -155,6 +170,18 @@ class TripListViewModel @Inject constructor(
         viewModelScope.launch {
             // 本地库的一条 UPDATE，失败几乎没有可操作性，不打扰用户
             runCatching { repository.setFreightReceived(segmentId, received) }
+        }
+    }
+
+    /**
+     * 从「最近删除」里捞回一趟。
+     *
+     * 不用传回调：恢复之后 observeTrips / observeDeletedTrips 都会推新值，
+     * 回收站里那一条自己消失、列表里那一条自己出现，比任何 Toast 都直接。
+     */
+    fun restoreTrip(tripId: Long) {
+        viewModelScope.launch {
+            runCatching { repository.restoreTrip(tripId) }
         }
     }
 }

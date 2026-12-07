@@ -229,6 +229,46 @@ class TripRepository @Inject constructor(
     /** 软删除，真正的 SQL 在 DAO 里（只打 deletedAt 时间戳） */
     suspend fun softDelete(tripId: Long) = tripDao.softDeleteTrip(tripId)
 
+    // ---------- 最近删除（v26） ----------
+
+    /**
+     * 「最近删除」里还躺着的东西。
+     *
+     * 软删除从 v8 就有了，但一直没有任何界面能看见这些行——
+     * 删掉的趟等于直接消失，只剩数据库里一堆谁也不读的数据。
+     * 这个 Flow 就是给那些行开的唯一一个窗口。
+     */
+    fun observeDeletedTrips(): Flow<List<TripWithDetails>> = tripDao.observeDeletedTrips()
+
+    /**
+     * 从「最近删除」捞回来。
+     *
+     * 恢复只需要清掉 deletedAt：分段和支出当初根本没被删，
+     * 所以捞回来是完完整整的一趟，连 sortIndex 和收款标记都在。
+     */
+    suspend fun restoreTrip(tripId: Long) = tripDao.restoreTrip(tripId)
+
+    /**
+     * 清掉删除超过 [keepDays] 天的趟。
+     *
+     * 【为什么是 30 天】
+     * 误删这件事，人通常当天或第二天就会发现（对账、翻上个月的账）。
+     * 30 天足够覆盖「月底结算时才想起来」这种慢场景，
+     * 又不至于让垃圾数据在库里待上一年。
+     *
+     * 幂等、开销很小（一条带索引条件的 DELETE），
+     * 每次列表页初始化跑一次即可，不需要定时任务。
+     */
+    suspend fun purgeTrash(keepDays: Long = TRASH_KEEP_DAYS): Int {
+        val before = System.currentTimeMillis() - keepDays * 24 * 60 * 60 * 1000
+        return tripDao.purgeDeletedBefore(before)
+    }
+
+    companion object {
+        /** 「最近删除」保留天数，界面上那句提示也引用这个值 */
+        const val TRASH_KEEP_DAYS = 30L
+    }
+
     /**
      * 离开详情页时的兜底：这一趟如果一段运输、一笔支出都没有，
      * 说明是点「记一趟」之后什么都没填就退出了，直接物理删掉，
