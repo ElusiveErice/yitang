@@ -1,5 +1,7 @@
 package cn.yitang.tripbook.ui.stats
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,18 +39,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.yitang.tripbook.core.Money
 import cn.yitang.tripbook.ui.trip.statusColors
+import java.util.Locale
 
 /**
  * 统计页。
  *
- * 【只回答两个问题】
- * 父亲真正会看的是两个数：「这个月挣了多少」「这条线跑一趟大概挣多少」。
- * 所以整页只有一块汇总 + 一张路线排行，没有图表、没有同比环比——
- * 加一张折线图要几十行代码，而他不会去读趋势线，只会看那一个大数字。
+ * 【只回答三个问题】
+ * 「这个月挣了多少」→ 汇总卡；「最近几个月是在往上还是往下走」→ 按月图；
+ * 「往哪儿跑挣得多」→ 目的地排行。
+ *
+ * 【图表为什么是柱状，而且是给毛利】
+ * 六根柱子并排，谁高谁低一眼就分出来，不需要看坐标轴。折线适合看连续变化的曲线，
+ * 而卡车一个月跑几趟、月份之间本来就断断续续，连成线反而制造出「中间一直在变化」的错觉。
+ * 画毛利不画运费：运费高但油费更高，那趟是白跑，柱子的高度应该等于真正落进兜里的钱。
  *
  * 【月份为什么用左右箭头切，不用下拉菜单】
  * 下拉要「点开 → 找 → 点」，三步；箭头一步一个方向，而且不会误点到别的月份。
@@ -106,7 +114,12 @@ fun StatsScreen(
                     onLater = viewModel::later
                 )
                 SummaryCard(state)
-                RoutesCard(state.routes)
+                MonthlyChart(
+                    months = state.months,
+                    selectedKey = state.selectedKey,
+                    onSelect = viewModel::selectMonth
+                )
+                DestinationsCard(state.destinations)
                 Spacer(modifier = Modifier.height(8.dp))
             }
         }
@@ -247,7 +260,7 @@ private fun StatCell(
 }
 
 @Composable
-private fun RoutesCard(routes: List<RouteStats>) {
+private fun DestinationsCard(items: List<DestinationStats>) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -258,10 +271,10 @@ private fun RoutesCard(routes: List<RouteStats>) {
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "路线", style = MaterialTheme.typography.titleSmall)
+                Text(text = "目的地", style = MaterialTheme.typography.titleSmall)
             }
 
-            if (routes.isEmpty()) {
+            if (items.isEmpty()) {
                 Text(
                     text = "没有运输记录",
                     style = MaterialTheme.typography.bodyMedium,
@@ -269,14 +282,14 @@ private fun RoutesCard(routes: List<RouteStats>) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 )
             } else {
-                routes.forEachIndexed { index, route ->
+                items.forEachIndexed { index, item ->
                     if (index > 0) {
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outline,
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
-                    RouteRow(route)
+                    DestinationRow(item)
                 }
             }
         }
@@ -284,7 +297,7 @@ private fun RoutesCard(routes: List<RouteStats>) {
 }
 
 @Composable
-private fun RouteRow(route: RouteStats) {
+private fun DestinationRow(item: DestinationStats) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -293,27 +306,129 @@ private fun RouteRow(route: RouteStats) {
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = route.route,
+                text = item.place,
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${route.segmentCount} 段",
+                text = "${item.segmentCount} 段",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = route.freight.symbol(),
+                text = item.freight.symbol(),
                 style = MaterialTheme.typography.titleSmall
             )
             Text(
-                text = "平均 ${route.averageFreight.symbol()}",
+                text = "平均 ${item.averageFreight.symbol()}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
+}
+
+/**
+ * 按月毛利柱状图。
+ *
+ * 【为什么柱子之间不画间隔线、不写坐标轴】
+ * 六根柱子本身就是刻度，加一套网格线只会让屏幕更花；
+ * 真正在意精度的人会点一下柱子看上方那张卡里的准确数字。
+ *
+ * 【为什么比例按「绝对值最大的月」缩放，而不是从 0 开始按某个固定档位】
+ * 一趟的毛利几千到一两万都有，固定档位常常一半的柱子贴顶、一半贴底。
+ * 按当前这几个月里的最大值缩放，差异永远看得见。
+ */
+@Composable
+private fun MonthlyChart(
+    months: List<MonthBar>,
+    selectedKey: String,
+    onSelect: (String) -> Unit
+) {
+    if (months.isEmpty()) return
+    val sc = statusColors()
+    val maxBar = 108.dp
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp)) {
+            Text(text = "按月毛利", style = MaterialTheme.typography.titleSmall)
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                months.forEach { m ->
+                    val selected = m.key == selectedKey
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            // 点柱子直接切到那个月，省得再用左右箭头一格一格挪
+                            .clickable { onSelect(m.key) },
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        // 只给当前这根柱子标金额：六根都标会挤成一排小字，反而看不清
+                        Text(
+                            text = if (selected) m.profit.tenThousand() else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            color = if (m.profit.isNegative) {
+                                sc.unreceivedText
+                            } else {
+                                sc.receivedText
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                // 限个宽度：真实数据往往只有一两个月，不限宽的话一根柱子会撑满整张卡
+                                .widthIn(max = 56.dp)
+                                .fillMaxWidth()
+                                .height((maxBar * m.fraction).coerceAtLeast(3.dp))
+                                .background(
+                                    color = when {
+                                        m.profit.isNegative -> sc.unreceivedText
+                                        selected -> sc.receivedText
+                                        else -> sc.receivedText.copy(alpha = 0.35f)
+                                    },
+                                    shape = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp)
+                                )
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = m.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 柱子顶上那点空隙不够放「¥16,750.1」，上一万就写成「1.7万」 */
+private fun Money.tenThousand(): String {
+    val absCents = if (cents < 0) -cents else cents
+    if (absCents < 1_000_000L) return symbol()  // 不到一万，原样显示更精确
+    val wan = absCents / 1_000_000.0
+    val body = if (wan >= 100) {
+        String.format(Locale.CHINA, "%.0f", wan)
+    } else {
+        String.format(Locale.CHINA, "%.1f", wan).removeSuffix(".0")
+    }
+    return (if (cents < 0) "-" else "") + body + "万"
 }

@@ -14,17 +14,28 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
 import javax.inject.Inject
+import kotlin.math.abs
 
 /** 月份切换条上的一个选项。key = "2026-12"，「全部」用 [ALL] */
 data class PeriodOption(val key: String, val label: String)
 
-/** 一条路线在这个周期里的合计 */
-data class RouteStats(
-    val route: String,
+/** 一个目的地在这个周期里的合计 */
+data class DestinationStats(
+    val place: String,
     val segmentCount: Int,
     val freight: Money,
-    /** 平均每段（同一条线跑一次大概能挣多少运费） */
+    /** 平均每段（往这个地方跑一次大概能挣多少运费） */
     val averageFreight: Money
+)
+
+/** 按月趋势图上的一根柱子 */
+data class MonthBar(
+    val key: String,
+    val label: String,
+    val profit: Money,
+    val tripCount: Int,
+    /** 柱高比例 0f..1f，按本组里绝对值最大的那个月缩放 */
+    val fraction: Float
 )
 
 data class StatsUiState(
@@ -33,12 +44,15 @@ data class StatsUiState(
     val empty: Boolean = false,
     val periods: List<PeriodOption> = emptyList(),
     val selectedIndex: Int = 0,
+    val selectedKey: String = "",
     val tripCount: Int = 0,
     val freight: Money = Money.ZERO,
     val profit: Money = Money.ZERO,
     val averageProfit: Money = Money.ZERO,
     val unreceived: Money = Money.ZERO,
-    val routes: List<RouteStats> = emptyList()
+    /** 图表窗口：最近的几个月，从左到右时间递增 */
+    val months: List<MonthBar> = emptyList(),
+    val destinations: List<DestinationStats> = emptyList()
 ) {
     // 月份列表是降序的（最新在前），所以「更早」是往后走一格，「更晚」是往前一格
     val canGoEarlier: Boolean get() = selectedIndex < periods.lastIndex
@@ -87,6 +101,11 @@ class StatsViewModel @Inject constructor(
 
     fun later() = shift(-1)
 
+    /** 点图上的柱子直接跳到那个月 */
+    fun selectMonth(key: String) {
+        if (key != ALL) selectedKey.value = key
+    }
+
     private fun shift(delta: Int) {
         val s = state.value
         if (s.periods.isEmpty()) return
@@ -126,16 +145,45 @@ class StatsViewModel @Inject constructor(
             Money.ZERO
         }
 
-        // 路线排行：按「装货地 → 卸货地」把段归堆。
-        // 没填起终点的段跳过——那多半是还没填完的草稿段，算进路线排行只会多一行「 → 」
-        val routes = inPeriod
+        // 按月趋势：本组数据按月份归堆，取最近的 6 个月
+        // 只取有数据的月，不补 0 的月——插几个空柱子进去，图会显得像坏了
+        val byMonth = trips.groupBy { it.trip.departDate.monthKey() }
+        val ascKeys = byMonth.keys.sorted()
+        val window = if (period.key == ALL) {
+            ascKeys.takeLast(6)
+        } else {
+            // 看某个具体月份时，窗口跟着它走：往前数半年，不会出现「选了 3 月图却是 12 月」
+            ascKeys.filter { it <= period.key }.takeLast(6)
+        }
+        val rawBars = window.map { k ->
+            val monthTrips = byMonth.getValue(k)
+            val p = monthTrips
+                .map { ProfitCalculator.compute(it.segments, it.expenses) }
+                .fold(Money.ZERO) { acc, m -> acc + m.grossProfit }
+            Triple(k, p, monthTrips.size)
+        }
+        val maxAbs = rawBars.maxOfOrNull { abs(it.second.cents) } ?: 0L
+        val months = rawBars.map { (k, p, n) ->
+            MonthBar(
+                key = k,
+                label = k.monthShortLabel(),
+                profit = p,
+                tripCount = n,
+                fraction = if (maxAbs == 0L) 0f else abs(p.cents).toFloat() / maxAbs.toFloat()
+            )
+        }
+
+        // 目的地排行：只看卸货地。
+        // 出发地不参与归堆——同一个目的地，从哪儿装货对「这趟值不值」影响不大，
+        // 而把「芜湖 → 长沙」和「常德 → 长沙」分成两行，排行会被拆得稀碎。
+        val destinations = inPeriod
             .flatMap { it.segments }
-            .filter { it.fromPlace.isNotBlank() && it.toPlace.isNotBlank() }
-            .groupBy { "${it.fromPlace} → ${it.toPlace}" }
-            .map { (route, segments) ->
+            .filter { it.toPlace.isNotBlank() }
+            .groupBy { it.toPlace.trim() }
+            .map { (place, segments) ->
                 val sum = segments.sumOf { it.freightCents }
-                RouteStats(
-                    route = route,
+                DestinationStats(
+                    place = place,
                     segmentCount = segments.size,
                     freight = Money(sum),
                     averageFreight = Money(sum / segments.size)
@@ -149,18 +197,26 @@ class StatsViewModel @Inject constructor(
             empty = false,
             periods = periods,
             selectedIndex = index,
+            selectedKey = period.key,
             tripCount = tripCount,
             freight = freight,
             profit = profit,
             averageProfit = averageProfit,
             unreceived = unreceived,
-            routes = routes
+            months = months,
+            destinations = destinations
         )
     }
 }
 
 /** "2026-12"，同时用来分组和排序（字典序正好等于时间序） */
 private fun LocalDate.monthKey(): String = "%04d-%02d".format(year, monthValue)
+
+/** 柱子底下那一行字，只留月份：「12月」。最多 6 根柱子，不会撞月份 */
+private fun String.monthShortLabel(): String {
+    val parts = split("-")
+    return if (parts.size == 2) "${parts[1].toInt()}月" else this
+}
 
 private fun String.monthLabel(): String {
     val parts = split("-")
