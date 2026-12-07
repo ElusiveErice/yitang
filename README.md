@@ -167,13 +167,28 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 
 ## 构建
 
-本机 JAVA_HOME 指向的是 JDK 8，直接跑 Gradle 会失败，用 JDK 17+ 或 Android Studio 自带的 JBR：
+本机 `JAVA_HOME` 指向的是 JDK 8，直接跑 Gradle 会失败，用 JDK 17+ 或 Android Studio 自带的 JBR：
 
 ```powershell
 $env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
 .\gradlew.bat :app:assembleDebug        # 产物 app/build/outputs/apk/debug/app-debug.apk
 .\gradlew.bat :app:testDebugUnitTest    # 利润计算单测
 ```
+
+**Gradle 主目录在这台机器上放在 `G:\doubao\gradle-home`**（用户级环境变量 `GRADLE_USER_HOME` 已指向它）。原因：`C:\Users\<用户>\.gradle` 这个目录被某个东西拦住，删文件永远删不掉，Gradle 编 Kotlin 脚本时「建临时文件 → 删掉 → 建同名目录」这一步必失败，报 `IOException: Failed to make directory ...\.tmp\gradle-kotlin-dsl-*.tmp`。换到 G 盘后一切正常。
+
+### 出正式包（release）
+
+```powershell
+$env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
+.\gradlew.bat :app:assembleRelease      # 产物 app/build/outputs/apk/release/app-release.apk
+```
+
+签名材料在项目根：`keystore/yitang-release.jks` + `keystore.properties`（密码 `yitang2026`，别名 `yitang`）。两者都在 `.gitignore` 里，永远不会进版本库。`app/build.gradle.kts` 读不到 `keystore.properties` 时回退到 debug 签名，保证别人 clone 下来也能构建。
+
+> **这个 keystore 丢不得**：丢了以后再也签不出能覆盖安装这个 App 的包，只能卸载重装，手机上已有的账要先用「设置 → 导出备份」导出，装完再导入。请把它和密码单独备份一份。
+
+版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里，`versionName = "1.0.0"`。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
 
 Android Studio 打开本目录即可（Studio 自带 JBR，不受系统 JAVA_HOME 影响）。
 

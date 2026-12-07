@@ -6,6 +6,15 @@ build/
 # 本机配置，别人 clone 后要自己生成
 local.properties
 
+# 签名材料：密钥和密码都不能进 git
+keystore.properties
+keystore/
+*.jks
+*.keystore
+
+# 构建产物里的安装包，不进版本库（要发的时候单独拷）
+*.apk
+
 # Android Studio / IDEA
 .idea/
 *.iml
