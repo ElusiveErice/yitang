@@ -175,7 +175,7 @@ $env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
 .\gradlew.bat :app:testDebugUnitTest    # 利润计算单测
 ```
 
-**Gradle 主目录在这台机器上放在 `G:\doubao\gradle-home`**（用户级环境变量 `GRADLE_USER_HOME` 已指向它）。原因：`C:\Users\<用户>\.gradle` 这个目录被某个东西拦住，删文件永远删不掉，Gradle 编 Kotlin 脚本时「建临时文件 → 删掉 → 建同名目录」这一步必失败，报 `IOException: Failed to make directory ...\.tmp\gradle-kotlin-dsl-*.tmp`。换到 G 盘后一切正常。
+**Gradle 主目录在这台机器上放在 `D:\android\gradle-home`**（用户级环境变量 `GRADLE_USER_HOME` 已指向它）。原因：`C:\Users\<用户>\.gradle` 这个目录被某个东西拦住，删文件永远删不掉，Gradle 编 Kotlin 脚本时「建临时文件 → 删掉 → 建同名目录」这一步必失败，报 `IOException: Failed to make directory ...\.tmp\gradle-kotlin-dsl-*.tmp`。换盘之后一切正常。
 
 ### 出正式包（release）
 
