@@ -581,7 +581,13 @@ private fun SegmentRowView(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(
+            // 和列表页同一套：未收的段淡蓝、已收的段淡绿，没运费的白底
+            containerColor = segmentBlockColor(
+                hasFreight = segment.freightCents > 0L,
+                received = segment.freightReceived
+            )
+        )
     ) {
         Row(
             modifier = Modifier

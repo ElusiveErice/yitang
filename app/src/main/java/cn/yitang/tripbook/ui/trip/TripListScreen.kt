@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -125,7 +126,9 @@ private fun TripCard(
             .fillMaxWidth()
             .clickable(onClick = onClick),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
+            // 整趟的收款状态直接铺满整张卡：淡蓝 = 还有钱没到，淡绿 = 收齐了，
+            // 没运费的趟保持白色。这样滑列表时不用逐行读，看底色就知道哪几趟要催
+            containerColor = tripCardColor(item.hasFreight, item.unreceivedText)
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         shape = RoundedCornerShape(14.dp)
@@ -219,7 +222,11 @@ private fun SegmentLineRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 5.dp, bottom = 5.dp),
+            // 左右留 10dp 让色块和内边距之间还有层次，上下留 2dp 让两段之间不粘连
+            .padding(horizontal = 10.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(segmentBlockColor(hasFreight = line.received != null, received = line.received == true))
+            .padding(start = 8.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // 序号用主题蓝，和右侧数字拉开层次
