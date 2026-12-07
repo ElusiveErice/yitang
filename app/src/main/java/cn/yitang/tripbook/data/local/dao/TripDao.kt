@@ -164,4 +164,33 @@ interface TripDao {
 
     @Query("SELECT COUNT(*) FROM expenses WHERE tripId = :tripId")
     suspend fun countExpenses(tripId: Long): Int
+
+    // ---------- 备份（v20） ----------
+
+    /**
+     * 导出用：把「用户看得见的全部」一次读出来。
+     *
+     * 为什么带上 deletedAt IS NULL 和 confirmed = 1：
+     * 备份要的是「账本上的账」，不是整张表的物理镜像。
+     * 未确认的草稿是点错留下的落脚点，软删除的趟是误删后还能捞回来的保险，
+     * 两者都不是用户认过的账。把它们也写进文件，只会让备份里的趟数对不上列表。
+     *
+     * 不带 @Transaction 会怎样：主单和它的分段可能读到不同时刻的快照，
+     * 导出出一份「主单在、分段少一条」的残缺账。
+     */
+    @Transaction
+    @Query(
+        "SELECT * FROM trips WHERE deletedAt IS NULL AND confirmed = 1 " +
+            "ORDER BY departDate, id"
+    )
+    suspend fun tripsForBackup(): List<TripWithDetails>
+
+    /**
+     * 导入时判重用：**不**过滤 deletedAt 和 confirmed。
+     *
+     * 因为 id 可能被一条软删除的趟、或者一条没确认的草稿占着，
+     * 只查「看得见的」会误判成「这个 id 空着」，然后插进去撞主键。
+     */
+    @Query("SELECT * FROM trips WHERE id = :tripId")
+    suspend fun tripById(tripId: Long): Trip?
 }
