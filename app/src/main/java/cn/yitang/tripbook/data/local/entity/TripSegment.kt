@@ -53,6 +53,18 @@ data class TripSegment(
     val freightCents: Long = 0L,
     /** 信息费/介绍费（分），从运费里扣 */
     val infoFeeCents: Long = 0L,
+    /**
+     * 这一段的运费收到没有（v12）。
+     *
+     * 只记「收没收到」，不记金额、不记到账日期：
+     * 司机要的是「这趟还有哪段没结」，一句话就能答完；
+     * 记了金额就得填表单，一次收货多点三下，反而没人愿意点。
+     * 点一下标签就切换，点错了再点一下回来。
+     *
+     * 运费为 0 的段（放空）没有「收不收」的问题，界面不给它显示标签。
+     */
+    @ColumnInfo(defaultValue = "0")
+    val freightReceived: Boolean = false,
     val distanceKm: Int? = null
 )
 

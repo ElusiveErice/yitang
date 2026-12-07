@@ -70,4 +70,20 @@ class TripListViewModel @Inject constructor(
             onCreated(id)
         }
     }
+
+    /**
+     * 在列表上直接点「未收 → 已收」。
+     *
+     * 为什么列表页也要能点：钱到账那一刻，人多半正拿着手机看列表，
+     * 为了标一下专门进详情页再退出来，纯属多余动作。
+     *
+     * 界面不用自己改状态：标签是数据库的投影，
+     * UPDATE 一落地 observeTrips() 就会推一份新数据上来，标签自己变色。
+     */
+    fun setFreightReceived(segmentId: Long, received: Boolean) {
+        viewModelScope.launch {
+            // 本地库的一条 UPDATE，失败几乎没有可操作性，不打扰用户
+            runCatching { repository.setFreightReceived(segmentId, received) }
+        }
+    }
 }

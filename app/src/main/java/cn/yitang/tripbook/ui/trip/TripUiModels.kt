@@ -14,12 +14,13 @@ import cn.yitang.tripbook.domain.ProfitCalculator
  * 而实体里是 Long 的分和可能为空的地名。
  * 转换放在 ViewModel 侧做，卡片只管排版。
  *
- * 【received 为什么现在一直是 null】
- * 后面要接「运费收到了没」：`receivables` 表已经建好，还没做录回款的界面。
- * 这里先把位置留出来，界面按三态处理（null = 不显示、true = 已收、false = 未收），
- * 以后接上数据只要改 `toListItem()` 一处。
+ * 【received 三态】
+ * null = 这一段没运费（放空），没有「收不收」的问题，界面不画标签；
+ * false / true = 有运费，画「未收 / 已收」。
  */
 data class TripSegmentLine(
+    /** 点标签切换收款状态时要回传的 id */
+    val id: Long,
     val from: String,
     val to: String,
     val cargo: String,
@@ -49,7 +50,9 @@ data class TripListItem(
     val freightText: String,     // "13,000"，不带 ¥，符号由界面决定
     val profitText: String,      // "11,700"
     val profitNegative: Boolean, // 亏钱时界面标红
-    val segmentText: String      // "2 段"
+    val segmentText: String,     // "2 段"
+    /** 还没收到的运费，如 "8,000"；空串 = 全收齐（或压根没运费） */
+    val unreceivedText: String
 )
 
 /**
@@ -71,6 +74,7 @@ fun TripWithDetails.toListItem(): TripListItem {
 
     val lines = segments.map { segment ->
         TripSegmentLine(
+            id = segment.id,
             from = segment.fromPlace.ifBlank { "—" },
             to = segment.toPlace.ifBlank { "—" },
             // 「棉花 · 32.5 吨」，没填重量就只显示货物名（v11）
@@ -82,7 +86,9 @@ fun TripWithDetails.toListItem(): TripListItem {
                 cn.yitang.tripbook.core.Money(segment.freightCents).plain()
             } else {
                 ""
-            }
+            },
+            // 放空的段没有运费，也就没有「收不收」这回事
+            received = if (segment.freightCents > 0L) segment.freightReceived else null
         )
     }
 
@@ -96,6 +102,8 @@ fun TripWithDetails.toListItem(): TripListItem {
         profitText = money.grossProfit.plain(),
         profitNegative = money.grossProfit.isNegative,
         // v5 起不再统计空驶段数，只报总段数
-        segmentText = "${segments.size} 段"
+        segmentText = "${segments.size} 段",
+        // 一分钱没欠时留空串，卡片上少画一行
+        unreceivedText = if (money.unreceivedFreight.isZero) "" else money.unreceivedFreight.plain()
     )
 }

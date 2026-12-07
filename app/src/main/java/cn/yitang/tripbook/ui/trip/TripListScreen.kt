@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.yitang.tripbook.ui.theme.Blue700
 import cn.yitang.tripbook.ui.theme.Green700
 import cn.yitang.tripbook.ui.theme.Red700
 
@@ -91,7 +92,11 @@ fun TripListScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(items = state.items, key = { it.id }) { item ->
-                    TripCard(item = item, onClick = { onOpenTrip(item.id, false) })
+                    TripCard(
+                        item = item,
+                        onClick = { onOpenTrip(item.id, false) },
+                        onToggleReceived = viewModel::setFreightReceived
+                    )
                 }
             }
         }
@@ -112,7 +117,8 @@ fun TripListScreen(
 @Composable
 private fun TripCard(
     item: TripListItem,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onToggleReceived: (segmentId: Long, received: Boolean) -> Unit
 ) {
     Card(
         modifier = Modifier
@@ -150,7 +156,13 @@ private fun TripCard(
                 )
             } else {
                 item.segments.forEachIndexed { index, line ->
-                    SegmentLineRow(index = index, line = line)
+                    SegmentLineRow(
+                        index = index,
+                        line = line,
+                        onToggleReceived = { received ->
+                            onToggleReceived(line.id, received)
+                        }
+                    )
                 }
             }
 
@@ -183,6 +195,22 @@ private fun TripCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            // 还有钱没到手：单独一行挂在下面，不和「运费 / 毛利」挤一排
+            if (item.unreceivedText.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "未收 ¥" + item.unreceivedText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Blue700
+                    )
+                }
+            }
         }
     }
 }
@@ -190,11 +218,15 @@ private fun TripCard(
 /**
  * 卡片里的一段。
  *
- * 行尾的 `received` 是给「运费收到没」留的：
- * 现在是 null，什么都不画；接上数据后是 true 画「已收」、false 画「未收」。
+ * 行尾的标签是「这段运费收到没」，点一下就地切换：
+ * 收到钱的时候人多半正看着列表，不该为了标一下再进详情页。
  */
 @Composable
-private fun SegmentLineRow(index: Int, line: TripSegmentLine) {
+private fun SegmentLineRow(
+    index: Int,
+    line: TripSegmentLine,
+    onToggleReceived: (Boolean) -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -231,39 +263,14 @@ private fun SegmentLineRow(index: Int, line: TripSegmentLine) {
                 style = MaterialTheme.typography.titleSmall
             )
         }
-        if (line.received != null) {
+        line.received?.let { received ->
             Spacer(modifier = Modifier.width(8.dp))
-            ReceivedTag(received = line.received)
+            ReceivedTag(received = received, onClick = { onToggleReceived(!received) })
         }
     }
 }
 
-/** 「已收 / 未收」小标签，等 receivables 接上后才会显示 */
-@Composable
-private fun ReceivedTag(received: Boolean) {
-    Box(
-        modifier = Modifier
-            .background(
-                color = if (received) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-                shape = RoundedCornerShape(6.dp)
-            )
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = if (received) "已收" else "未收",
-            style = MaterialTheme.typography.bodySmall,
-            color = if (received) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            }
-        )
-    }
-}
+/** 「已收 / 未收」小标签在 ReceivedTag.kt 里，详情页和列表页共用那一份 */
 
 @Composable
 private fun MoneyColumn(

@@ -129,6 +129,16 @@ interface TripDao {
     @Query("UPDATE trip_segments SET sortIndex = :sortIndex WHERE id = :segmentId")
     suspend fun setSortIndex(segmentId: Long, sortIndex: Int)
 
+    /**
+     * 只改「运费收到没」这一列。
+     *
+     * 为什么不走 updateSegment 整行覆盖：那个方法要求调用方先把整行读出来，
+     * 而列表页点一下标签时并没有这一行（手上只有展示模型）。
+     * 单独一条 UPDATE 只碰一列，也不会有「覆盖了别处刚改的字段」的风险。
+     */
+    @Query("UPDATE trip_segments SET freightReceived = :received WHERE id = :segmentId")
+    suspend fun setFreightReceived(segmentId: Long, received: Boolean)
+
     // ---------- 支出 ----------
 
     @Insert

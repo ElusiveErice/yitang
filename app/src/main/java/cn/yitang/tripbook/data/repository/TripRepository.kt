@@ -165,6 +165,15 @@ class TripRepository @Inject constructor(
         }
     }
 
+    /**
+     * 标记这一段运费收到 / 没收到。
+     *
+     * 一个动作、一列数据，没有金额和日期：司机点一下就完事，
+     * 界面上那个标签翻个颜色就是全部反馈。
+     */
+    suspend fun setFreightReceived(segmentId: Long, received: Boolean) =
+        tripDao.setFreightReceived(segmentId = segmentId, received = received)
+
     suspend fun saveExpense(
         tripId: Long,
         expenseId: Long?,

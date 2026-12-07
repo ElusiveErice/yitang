@@ -718,3 +718,17 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
         db.execSQL("ALTER TABLE `trip_segments` ADD COLUMN `weightTon` REAL NOT NULL DEFAULT 0")
     }
 }
+
+/**
+ * 数据库 v7 → v8 迁移：`trip_segments` 加一列 `freightReceived`（这段运费收到没）。
+ *
+ * 还是「加列一条 ALTER」，不搬表。
+ * 老数据按 0（未收）处理：以前根本没记过这件事，
+ * 说「已收」是替用户编事实，说「未收」至少不会漏账——
+ * 真收到了，点一下标签就好。
+ */
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `trip_segments` ADD COLUMN `freightReceived` INTEGER NOT NULL DEFAULT 0")
+    }
+}

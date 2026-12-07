@@ -313,6 +313,20 @@ class TripDetailViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 点标签切换「这段运费收到没」。
+     *
+     * 传整段进来而不是只传 id：当前状态就在实体里，
+     * 取反比让界面去猜「现在是什么、该变成什么」更不容易错。
+     * 失败也不弹窗，走页面底部的提示条——这是点一下的小动作，不值得打断。
+     */
+    fun toggleFreightReceived(segment: TripSegment) {
+        viewModelScope.launch {
+            runCatching { repository.setFreightReceived(segment.id, !segment.freightReceived) }
+                .onFailure { showMessage(it.message ?: "没保存上") }
+        }
+    }
+
     // ---------- 支出弹窗 ----------
 
     fun openExpenseDialog(expense: Expense? = null) {

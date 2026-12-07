@@ -18,7 +18,11 @@ data class TripMoney(
     val directCost: Money,     // 本趟直接支出（油、过路、吃饭…）
     val grossProfit: Money,    // 毛利 = 净运费 - 直接支出
     val segmentCount: Int,     // 总段数
-    val distanceKm: Int        // 总里程
+    val distanceKm: Int,       // 总里程
+    /** 还没收到的运费（只算真的有钱的段，放空段本来就 0） */
+    val unreceivedFreight: Money,
+    /** 还有几段没收到钱，界面上报「2 段未收」用 */
+    val unreceivedCount: Int
 )
 
 /**
@@ -46,6 +50,8 @@ object ProfitCalculator {
         var freight = Money.ZERO
         var infoFee = Money.ZERO
         var distance = 0
+        var unreceived = Money.ZERO
+        var unreceivedCount = 0
 
         // 逐段累加。用 Money 相加而不是 Long 相加，
         // 是为了让「单位是分」这件事在类型上一直被记住。
@@ -54,6 +60,11 @@ object ProfitCalculator {
             infoFee += segment.infoFee
             // 放空的段运费就是 0，直接加进来即可，不需要特判
             distance += segment.distanceKm ?: 0
+            // 只有真有运费的段才算「欠款」：放空段没收到也谈不上没收到
+            if (segment.freightCents > 0L && !segment.freightReceived) {
+                unreceived += segment.freight
+                unreceivedCount++
+            }
         }
 
         var cost = Money.ZERO
@@ -69,7 +80,9 @@ object ProfitCalculator {
             directCost = cost,
             grossProfit = net - cost,
             segmentCount = segments.size,
-            distanceKm = distance
+            distanceKm = distance,
+            unreceivedFreight = unreceived,
+            unreceivedCount = unreceivedCount
         )
     }
 }

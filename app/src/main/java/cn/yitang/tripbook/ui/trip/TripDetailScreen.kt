@@ -231,7 +231,13 @@ fun TripDetailScreen(
                                 infoFeeText = money.infoFee.symbol(),
                                 costText = money.directCost.symbol(),
                                 profitText = money.grossProfit.symbol(),
-                                profitNegative = money.grossProfit.isNegative
+                                profitNegative = money.grossProfit.isNegative,
+                                // 全收齐时传空串，「其中未收」那一行就不画
+                                unreceivedText = if (money.unreceivedFreight.isZero) {
+                                    ""
+                                } else {
+                                    money.unreceivedFreight.symbol()
+                                }
                             )
                         }
                     }
@@ -261,7 +267,8 @@ fun TripDetailScreen(
                                 index = index,
                                 segment = segment,
                                 onClick = { viewModel.openSegmentDialog(segment) },
-                                onDelete = { askDeleteSegmentId = segment.id }
+                                onDelete = { askDeleteSegmentId = segment.id },
+                                onToggleReceived = { viewModel.toggleFreightReceived(segment) }
                             )
                         }
                     }
@@ -484,7 +491,9 @@ private fun MoneyCard(
     infoFeeText: String,
     costText: String,
     profitText: String,
-    profitNegative: Boolean
+    profitNegative: Boolean,
+    /** 还没收到的运费，如 "¥8,000"；空串表示全收齐了，不占一行 */
+    unreceivedText: String
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -496,6 +505,10 @@ private fun MoneyCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AmountLine("运费合计", freightText)
+            // 紧跟在运费合计下面：眼睛对完总数，下一行就是「里面还有多少没到手」
+            if (unreceivedText.isNotEmpty()) {
+                AmountLine("其中未收", unreceivedText, valueColor = Blue700)
+            }
             AmountLine("信息费", infoFeeText)
             AmountLine("本趟支出", costText)
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -513,7 +526,11 @@ private fun MoneyCard(
 }
 
 @Composable
-private fun AmountLine(label: String, value: String) {
+private fun AmountLine(
+    label: String,
+    value: String,
+    valueColor: Color = Color.Unspecified
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = label,
@@ -521,7 +538,15 @@ private fun AmountLine(label: String, value: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.weight(1f))
-        Text(text = value, style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            color = if (valueColor == Color.Unspecified) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                valueColor
+            }
+        )
     }
 }
 
@@ -532,7 +557,8 @@ private fun SegmentRowView(
     index: Int,
     segment: TripSegment,
     onClick: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onToggleReceived: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -581,6 +607,12 @@ private fun SegmentRowView(
                 Text(
                     text = Money(segment.freightCents).symbol(),
                     style = MaterialTheme.typography.titleSmall
+                )
+                // 有运费才有「收到没」。点一下切换，点错了再点回去
+                Spacer(modifier = Modifier.width(8.dp))
+                ReceivedTag(
+                    received = segment.freightReceived,
+                    onClick = onToggleReceived
                 )
             }
             DeleteIcon(contentDescription = "删掉这一段", onClick = onDelete)
