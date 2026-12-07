@@ -45,21 +45,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.yitang.tripbook.core.Money
 import cn.yitang.tripbook.ui.trip.statusColors
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * 统计页。
  *
  * 【只回答三个问题】
- * 「这个月挣了多少」→ 汇总卡；「最近几个月是在往上还是往下走」→ 按月图；
- * 「往哪儿跑挣得多」→ 目的地排行。
+ * 「这一年一共挣了多少」→ 汇总卡；「哪几个月跑起来了」→ 月度毛利图；
+ * 「一年跑多少趟、忙闲是怎么分布的」→ 每月趟数图。
  *
- * 【图表为什么是柱状，而且是给毛利】
- * 六根柱子并排，谁高谁低一眼就分出来，不需要看坐标轴。折线适合看连续变化的曲线，
+ * 【图表为什么是柱状】
+ * 十二根柱子并排，谁高谁低一眼就分出来，不需要看坐标轴。折线适合看连续变化的曲线，
  * 而卡车一个月跑几趟、月份之间本来就断断续续，连成线反而制造出「中间一直在变化」的错觉。
- * 画毛利不画运费：运费高但油费更高，那趟是白跑，柱子的高度应该等于真正落进兜里的钱。
+ * 毛利图画毛利而不是运费：运费高但油费更高，那趟是白跑，柱子的高度应该等于真正落进兜里的钱。
  *
- * 【月份为什么用左右箭头切，不用下拉菜单】
- * 下拉要「点开 → 找 → 点」，三步；箭头一步一个方向，而且不会误点到别的月份。
+ * 【年份为什么用左右箭头切，不用下拉菜单】
+ * 下拉要「点开 → 找 → 点」，三步；箭头一步一个方向，而且不会误点到别的年份。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,11 +116,37 @@ fun StatsScreen(
                 )
                 SummaryCard(state)
                 MonthlyChart(
+                    title = "按月毛利",
                     months = state.months,
-                    selectedKey = state.selectedKey,
-                    onSelect = viewModel::selectMonth
+                    value = { it.profit.cents },
+                    barColor = { bar ->
+                        val sc = statusColors()
+                        when {
+                            bar.profit.cents < 0L -> sc.unreceivedText
+                            bar.profit.cents == 0L -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            else -> sc.receivedText
+                        }
+                    },
+                    // 十二根柱子都标金额会挤成一排小字；只给最高的那根标一个参照
+                    topLabel = { bar ->
+                        val peak = state.months.maxByOrNull { abs(it.profit.cents) }
+                        if (bar === peak && bar.profit.cents != 0L) bar.profit.tenThousand() else ""
+                    }
                 )
-                DestinationsCard(state.destinations)
+                MonthlyChart(
+                    title = "每月趟数",
+                    months = state.months,
+                    value = { it.tripCount.toLong() },
+                    barColor = { bar ->
+                        if (bar.tripCount == 0) {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    },
+                    // 趟数最多两位数，每根都标得下
+                    topLabel = { bar -> if (bar.tripCount == 0) "" else bar.tripCount.toString() }
+                )
                 Spacer(modifier = Modifier.height(8.dp))
             }
         }
@@ -259,159 +286,79 @@ private fun StatCell(
     }
 }
 
-@Composable
-private fun DestinationsCard(items: List<DestinationStats>) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column {
-            Row(
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(text = "目的地", style = MaterialTheme.typography.titleSmall)
-            }
-
-            if (items.isEmpty()) {
-                Text(
-                    text = "没有运输记录",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                )
-            } else {
-                items.forEachIndexed { index, item ->
-                    if (index > 0) {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                    DestinationRow(item)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DestinationRow(item: DestinationStats) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.place,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${item.segmentCount} 段",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = item.freight.symbol(),
-                style = MaterialTheme.typography.titleSmall
-            )
-            Text(
-                text = "平均 ${item.averageFreight.symbol()}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
 /**
- * 按月毛利柱状图。
+ * 一张 12 根柱子的月度图。毛利和趟数共用这一套：差别只在取值、配色和柱顶文字，
+ * 写两份 inevitably 会有一份忘了改（比如柱宽或间距），两张图看着就不一样了。
  *
- * 【为什么柱子之间不画间隔线、不写坐标轴】
- * 六根柱子本身就是刻度，加一套网格线只会让屏幕更花；
- * 真正在意精度的人会点一下柱子看上方那张卡里的准确数字。
+ * 【为什么不画坐标轴和网格线】
+ * 十二根柱子本身就是刻度，谁高谁低一眼看得出来；加一套网格线只会让屏幕更花。
+ * 具体数字由柱顶文字和上面的汇总卡负责。
  *
- * 【为什么比例按「绝对值最大的月」缩放，而不是从 0 开始按某个固定档位】
- * 一趟的毛利几千到一两万都有，固定档位常常一半的柱子贴顶、一半贴底。
- * 按当前这几个月里的最大值缩放，差异永远看得见。
+ * 【为什么按「本窗口内绝对值最大的那根」缩放，而不是固定档位】
+ * 一趟的毛利几千到一两万都有，趟数则是 0 到七八趟，两套量级差得远。
+ * 各自按自己的峰值缩放，差异永远看得见。
  */
 @Composable
 private fun MonthlyChart(
+    title: String,
     months: List<MonthBar>,
-    selectedKey: String,
-    onSelect: (String) -> Unit
+    value: (MonthBar) -> Long,
+    barColor: @Composable (MonthBar) -> Color,
+    topLabel: @Composable (MonthBar) -> String
 ) {
     if (months.isEmpty()) return
-    val sc = statusColors()
-    val maxBar = 108.dp
+    // 88dp 是试出来的：再高，两张图加汇总卡就超出一屏，父亲得先滑一下才看得全
+    val maxBar = 88.dp
+    val maxAbs = months.maxOfOrNull { abs(value(it)) } ?: 0L
 
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp)) {
-            Text(text = "按月毛利", style = MaterialTheme.typography.titleSmall)
-            Spacer(modifier = Modifier.height(14.dp))
+        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                // 十二根柱子，间隙只能给 4dp，再宽每根就不到 20dp 了
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
-                months.forEach { m ->
-                    val selected = m.key == selectedKey
+                months.forEach { bar ->
+                    val fraction = if (maxAbs == 0L) {
+                        0f
+                    } else {
+                        abs(value(bar)).toFloat() / maxAbs.toFloat()
+                    }
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            // 点柱子直接切到那个月，省得再用左右箭头一格一格挪
-                            .clickable { onSelect(m.key) },
+                        modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        // 只给当前这根柱子标金额：六根都标会挤成一排小字，反而看不清
                         Text(
-                            text = if (selected) m.profit.tenThousand() else "",
+                            text = topLabel(bar),
                             style = MaterialTheme.typography.bodySmall,
                             fontSize = 10.sp,
                             maxLines = 1,
-                            color = if (m.profit.isNegative) {
-                                sc.unreceivedText
-                            } else {
-                                sc.receivedText
-                            }
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                         Box(
                             modifier = Modifier
-                                // 限个宽度：真实数据往往只有一两个月，不限宽的话一根柱子会撑满整张卡
-                                .widthIn(max = 56.dp)
                                 .fillMaxWidth()
-                                .height((maxBar * m.fraction).coerceAtLeast(3.dp))
+                                // 没跑的月份留 2dp 一条淡线，证明「这个月是空的」而不是「这块没画」
+                                .height((maxBar * fraction).coerceAtLeast(2.dp))
                                 .background(
-                                    color = when {
-                                        m.profit.isNegative -> sc.unreceivedText
-                                        selected -> sc.receivedText
-                                        else -> sc.receivedText.copy(alpha = 0.35f)
-                                    },
-                                    shape = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp)
+                                    color = barColor(bar),
+                                    shape = RoundedCornerShape(3.dp)
                                 )
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(5.dp))
                         Text(
-                            text = m.label,
+                            text = bar.label,
                             style = MaterialTheme.typography.bodySmall,
-                            fontSize = 11.sp,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
