@@ -141,7 +141,12 @@ private fun TripCard(
                     style = MaterialTheme.typography.titleSmall
                 )
                 Spacer(modifier = Modifier.weight(1f))
-                StatusTag(text = item.statusText, running = item.running)
+                // 原来是「在途 / 已结束」，可司机当然知道自己回没回家；
+                // 换成这趟的钱到没到——这才是打开列表时想知道的事
+                ReceivedSummaryTag(
+                    unreceivedText = item.unreceivedText,
+                    hasFreight = item.hasFreight
+                )
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -194,22 +199,6 @@ private fun TripCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-
-            // 还有钱没到手：单独一行挂在下面，不和「运费 / 毛利」挤一排
-            if (item.unreceivedText.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "未收 ¥" + item.unreceivedText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Blue700
-                    )
-                }
             }
         }
     }
@@ -289,32 +278,6 @@ private fun MoneyColumn(
             text = value,
             style = MaterialTheme.typography.titleMedium,
             color = valueColor
-        )
-    }
-}
-
-@Composable
-private fun StatusTag(text: String, running: Boolean) {
-    Box(
-        modifier = Modifier
-            .background(
-                color = if (running) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-                shape = RoundedCornerShape(6.dp)
-            )
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (running) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            }
         )
     }
 }

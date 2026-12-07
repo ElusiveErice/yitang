@@ -2,7 +2,6 @@ package cn.yitang.tripbook.ui.trip
 
 import cn.yitang.tripbook.core.cnShort
 import cn.yitang.tripbook.core.weightLabel
-import cn.yitang.tripbook.data.local.entity.TripStatus
 import cn.yitang.tripbook.data.local.model.TripWithDetails
 import cn.yitang.tripbook.domain.ProfitCalculator
 
@@ -43,16 +42,16 @@ data class TripSegmentLine(
 data class TripListItem(
     val id: Long,
     val dateText: String,        // "12-02 — 12-04"
-    val statusText: String,      // "在途" / "已结束"
-    val running: Boolean,        // 在途时显示高亮色标签
     /** 一趟里每一段单独一行，卡片按段展示 */
     val segments: List<TripSegmentLine>,
     val freightText: String,     // "13,000"，不带 ¥，符号由界面决定
     val profitText: String,      // "11,700"
     val profitNegative: Boolean, // 亏钱时界面标红
     val segmentText: String,     // "2 段"
-    /** 还没收到的运费，如 "8,000"；空串 = 全收齐（或压根没运费） */
-    val unreceivedText: String
+    /** 还没收到的运费，如 "8,000"；空串 = 一分不欠 */
+    val unreceivedText: String,
+    /** 这一趟有没有运费可收：没有运费的趟不该显示「已收齐」 */
+    val hasFreight: Boolean
 )
 
 /**
@@ -95,15 +94,14 @@ fun TripWithDetails.toListItem(): TripListItem {
     return TripListItem(
         id = trip.id,
         dateText = dateText,
-        statusText = trip.status.label,
-        running = trip.status == TripStatus.RUNNING,
         segments = lines,
         freightText = money.freight.plain(),
         profitText = money.grossProfit.plain(),
         profitNegative = money.grossProfit.isNegative,
         // v5 起不再统计空驶段数，只报总段数
         segmentText = "${segments.size} 段",
-        // 一分钱没欠时留空串，卡片上少画一行
-        unreceivedText = if (money.unreceivedFreight.isZero) "" else money.unreceivedFreight.plain()
+        // 一分钱不欠时留空串，头部标签就显示「已收齐」
+        unreceivedText = if (money.unreceivedFreight.isZero) "" else money.unreceivedFreight.plain(),
+        hasFreight = !money.freight.isZero
     )
 }

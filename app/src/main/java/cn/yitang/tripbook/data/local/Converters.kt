@@ -3,7 +3,6 @@ package cn.yitang.tripbook.data.local
 import androidx.room.TypeConverter
 import cn.yitang.tripbook.data.local.entity.ExpenseCategory
 import cn.yitang.tripbook.data.local.entity.ReceivableStatus
-import cn.yitang.tripbook.data.local.entity.TripStatus
 import java.time.LocalDate
 
 class Converters {
@@ -13,13 +12,6 @@ class Converters {
 
     @TypeConverter
     fun epochDayToLocalDate(value: Long?): LocalDate? = value?.let(LocalDate::ofEpochDay)
-
-    @TypeConverter
-    fun tripStatusToString(value: TripStatus): String = value.name
-
-    @TypeConverter
-    fun stringToTripStatus(value: String): TripStatus =
-        runCatching { TripStatus.valueOf(value) }.getOrDefault(TripStatus.CLOSED)
 
     @TypeConverter
     fun expenseCategoryToString(value: ExpenseCategory): String = value.name

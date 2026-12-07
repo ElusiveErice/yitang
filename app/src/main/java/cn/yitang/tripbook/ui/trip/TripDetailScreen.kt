@@ -232,12 +232,13 @@ fun TripDetailScreen(
                                 costText = money.directCost.symbol(),
                                 profitText = money.grossProfit.symbol(),
                                 profitNegative = money.grossProfit.isNegative,
-                                // 全收齐时传空串，「其中未收」那一行就不画
+                                // 全收齐时传空串，那一行显示「已收齐」
                                 unreceivedText = if (money.unreceivedFreight.isZero) {
                                     ""
                                 } else {
                                     money.unreceivedFreight.symbol()
-                                }
+                                },
+                                hasFreight = !money.freight.isZero
                             )
                         }
                     }
@@ -492,8 +493,10 @@ private fun MoneyCard(
     costText: String,
     profitText: String,
     profitNegative: Boolean,
-    /** 还没收到的运费，如 "¥8,000"；空串表示全收齐了，不占一行 */
-    unreceivedText: String
+    /** 还没收到的运费，如 "¥8,000"；空串 = 全收齐了 */
+    unreceivedText: String,
+    /** 这趟有没有运费可收（没运费的趟不显示收款那一行） */
+    hasFreight: Boolean
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -505,9 +508,13 @@ private fun MoneyCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AmountLine("运费合计", freightText)
-            // 紧跟在运费合计下面：眼睛对完总数，下一行就是「里面还有多少没到手」
-            if (unreceivedText.isNotEmpty()) {
-                AmountLine("其中未收", unreceivedText, valueColor = Blue700)
+            // 紧跟在运费合计下面：对完总数，下一行就是「这钱到手了没」
+            if (hasFreight) {
+                if (unreceivedText.isEmpty()) {
+                    AmountLine("收款", "已收齐", valueColor = Green700)
+                } else {
+                    AmountLine("收款", "未收 $unreceivedText", valueColor = Blue700)
+                }
             }
             AmountLine("信息费", infoFeeText)
             AmountLine("本趟支出", costText)

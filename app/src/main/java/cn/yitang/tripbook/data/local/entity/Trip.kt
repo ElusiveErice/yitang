@@ -5,20 +5,15 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import java.time.LocalDate
 
-enum class TripStatus(val label: String) {
-    RUNNING("在途"),
-    CLOSED("已结束")
-}
-
 /**
  * 行程总单 —— 你爸嘴里说的「一趟」。
  * 一次出车离家到回家，整体是一条 Trip，内部拆成多条 TripSegment。
  * 删除采用软删除（deletedAt），账目不做物理删除。
  *
- * 【v4：状态不再存库】
- * 「在途 / 已结束」本质上就是「回家日期填了没有」，
- * 存成一列就多了一个可能和事实不一致的地方（比如日期填了、状态还是"在途"）。
- * 现在改成只读的计算属性，数据库里没有这一列，也就不可能出现矛盾。
+ * 【v13：彻底没有「状态」了】
+ * v4 把 status 列删掉、改成按 returnDate 推导之后，「在途 / 已结束」还是被印在列表卡片上。
+ * 可真到了用的时候才发现：这个信息没有用——司机当然知道自己回没回家。
+ * 于是连计算属性也删了，列表卡片右上角那个位置改给「这趟钱收齐了没」。
  *
  * 【v10：confirmed —— 「点确定了没」】
  * 这不是为了状态好看，而是为了解决「点记一趟、什么都没填就退出去，列表里多出一条空记录」。
@@ -46,17 +41,4 @@ data class Trip(
     val deletedAt: Long? = null,
     /** false = 刚点「记一趟」还没点确定，只存在于详情页，不进列表 */
     val confirmed: Boolean = true
-) {
-    /**
-     * 状态是算出来的，不是存出来的。
-     *
-     * 注意这是一个只有 getter 的属性，Room 不会把它当成数据库列——
-     * 实体里凡是「没有 backing field 的 val」，Room 都直接忽略。
-     */
-    val status: TripStatus
-        get() = if (returnDate == null) TripStatus.RUNNING else TripStatus.CLOSED
-
-    /** 等价于 status == CLOSED，界面判断用这个更直白 */
-    val isClosed: Boolean
-        get() = returnDate != null
-}
+)

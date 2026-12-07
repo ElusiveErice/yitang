@@ -56,3 +56,36 @@ fun ReceivedTag(
         )
     }
 }
+
+/**
+ * 整趟的收款状态标签（列表卡片右上角）。
+ *
+ * 和分段上那个标签同一套配色，但说的是整趟的事：
+ * - 有钱没收到：「未收 ¥8,000」，蓝色，扫一眼就知道这趟还欠多少；
+ * - 全收回来了：「已收齐」，绿色；
+ * - 这趟压根没有运费（比如只记了支出）：什么都不画，比画个「已收齐」诚实。
+ *
+ * 金额直接写在标签里，而不是卡片底部再单独占一行——
+ * 「这趟的钱到没到」是看列表时最先想确认的事，放在最容易扫到的位置。
+ */
+@Composable
+fun ReceivedSummaryTag(
+    unreceivedText: String,
+    hasFreight: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (!hasFreight) return
+    val allReceived = unreceivedText.isEmpty()
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (allReceived) Green50 else Blue50)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = if (allReceived) "已收齐" else "未收 ¥$unreceivedText",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (allReceived) Green700 else Blue700
+        )
+    }
+}
