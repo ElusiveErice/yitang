@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,37 +15,31 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,10 +47,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TripListScreen(
     // 建完新趟直接拿到 id，跳详情页（详情页就是编辑页）；isNew 区分「新建」和「看已有的趟」
@@ -66,13 +59,6 @@ fun TripListScreen(
     viewModel: TripListViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var showFilter by rememberSaveable { mutableStateOf(false) }
-    // 搜索框自己存一份文本：直接吃 StateFlow 的值，快速打字时会掉字（状态回推比输入慢半拍）
-    var query by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(state.filter.query) {
-        // 外部（比如点了「记一趟」）清空搜索时，输入框跟着清
-        if (state.filter.query != query) query = state.filter.query
-    }
 
     Scaffold(
         topBar = {
@@ -116,14 +102,11 @@ fun TripListScreen(
             )
 
             else -> Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-                SearchRow(
-                    query = query,
-                    onQueryChange = {
-                        query = it
-                        viewModel.setQuery(it)
-                    },
-                    filterActive = state.filter.active,
-                    onOpenFilter = { showFilter = true }
+                FilterRow(
+                    state = state,
+                    onToggleUnreceived = viewModel::toggleOnlyUnreceived,
+                    onSelectMonth = viewModel::setMonth,
+                    onSelectCity = viewModel::setCity
                 )
                 if (state.items.isEmpty()) {
                     NoMatch(modifier = Modifier.weight(1f))
@@ -150,191 +133,191 @@ fun TripListScreen(
             }
         }
     }
-
-    if (showFilter) {
-        FilterSheet(
-            filter = state.filter,
-            months = state.months,
-            onToggleUnreceived = viewModel::toggleOnlyUnreceived,
-            onSelectMonth = viewModel::setMonth,
-            onClear = viewModel::clearSheetFilter,
-            onDismiss = { showFilter = false }
-        )
-    }
 }
 
 /**
- * 搜索框 + 筛选按钮。
+ * 一行三个筛选器：月份、收款、城市。
  *
- * 【为什么搜索框常驻，不做成「点图标才展开」】
- * 藏起来的东西，不会用的人永远发现不了。搜索框一年也用不上几次，
- * 但那几次恰恰是「想找去年那趟」的时候——找不到就以为数据没了。
+ * 【为什么摊成一行，不再用弹窗】
+ * 这三个条件都是「打开、挑一个值、关掉」的动作。为它们专门开一个弹窗，
+ * 等于每次筛选都要多点两下；摊在列表上方一行，点开就是列表，选完立刻看到结果。
+ *
+ * 【为什么选中的格子要变色】
+ * 列表突然变短而没有明显原因，是最容易让人以为「数据丢了」的场景。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SearchRow(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    filterActive: Boolean,
-    onOpenFilter: () -> Unit
+private fun FilterRow(
+    state: TripListUiState,
+    onToggleUnreceived: () -> Unit,
+    onSelectMonth: (String?) -> Unit,
+    onSelectCity: (String?) -> Unit
 ) {
+    var showMonth by remember { mutableStateOf(false) }
+    var showCity by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        TextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier
-                .weight(1f)
-                // 不写死高度的话它自己撑成 44dp 左右，跟右边 56dp 的筛选块对不齐
-                .height(56.dp),
-            placeholder = { Text("搜城市或货物", style = MaterialTheme.typography.bodyMedium) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "清除",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge,
-            shape = RoundedCornerShape(24.dp),
-            // 去掉 M3 默认那条下划线，只留一个圆角白块
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                disabledIndicatorColor = Color.Transparent
+        Box(modifier = Modifier.weight(1f)) {
+            FilterPill(
+                text = state.months.firstOrNull { it.key == state.filter.monthKey }?.label ?: "月份",
+                active = state.filter.monthKey != null,
+                showArrow = true,
+                onClick = { showMonth = true }
             )
-        )
-
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(20.dp))
-                // 有筛选条件时整块变色：不然关掉弹窗就再也想不起来为什么列表变短了
-                .background(
-                    if (filterActive) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                    } else {
-                        MaterialTheme.colorScheme.surface
+            DropdownMenu(
+                expanded = showMonth,
+                onDismissRequest = { showMonth = false },
+                modifier = Modifier.widthIn(min = 160.dp),
+                // 默认的容器色是 surfaceContainer，在这个主题里偏紫；跟卡片统一成白
+                containerColor = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                FilterMenuItem(
+                    text = "全部月份",
+                    selected = state.filter.monthKey == null,
+                    onClick = {
+                        onSelectMonth(null)
+                        showMonth = false
                     }
                 )
-                .clickable(onClick = onOpenFilter),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Filled.FilterList,
-                contentDescription = "筛选",
-                tint = if (filterActive) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                state.months.forEach { month ->
+                    FilterMenuItem(
+                        text = month.label,
+                        selected = state.filter.monthKey == month.key,
+                        onClick = {
+                            onSelectMonth(month.key)
+                            showMonth = false
+                        }
+                    )
                 }
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f)) {
+            // 这个不是下拉，点一下就在「全部 / 只看未收」之间切，所以没有箭头
+            FilterPill(
+                text = if (state.filter.onlyUnreceived) "只看未收" else "收款",
+                active = state.filter.onlyUnreceived,
+                showArrow = false,
+                onClick = onToggleUnreceived
             )
         }
-    }
-}
 
-/**
- * 筛选弹窗。
- *
- * 【为什么点了就生效，没有「确定」按钮】
- * 每选一个条件列表就在背后重算，选项本身就是结果预览；
- * 再摆一个确定按钮，只是让人多点一下。
- * 关掉弹窗的办法就是点空白处或者下滑，不用学。
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun FilterSheet(
-    filter: ListFilter,
-    months: List<MonthOption>,
-    onToggleUnreceived: () -> Unit,
-    onSelectMonth: (String?) -> Unit,
-    onClear: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        Column(
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(text = "筛选", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.weight(1f))
-                if (filter.onlyUnreceived || filter.monthKey != null) {
-                    TextButton(onClick = onClear) { Text("清空") }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "收款",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        Box(modifier = Modifier.weight(1f)) {
+            FilterPill(
+                text = state.filter.city ?: "城市",
+                active = state.filter.city != null,
+                showArrow = true,
+                onClick = { showCity = true }
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !filter.onlyUnreceived,
-                    onClick = { if (filter.onlyUnreceived) onToggleUnreceived() },
-                    label = { Text("全部") },
-                    colors = chipColors()
-                )
-                FilterChip(
-                    selected = filter.onlyUnreceived,
-                    onClick = { if (!filter.onlyUnreceived) onToggleUnreceived() },
-                    label = { Text("只看未收") },
-                    colors = chipColors()
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "月份",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp)
+            DropdownMenu(
+                expanded = showCity,
+                onDismissRequest = { showCity = false },
+                modifier = Modifier.widthIn(min = 160.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(14.dp)
             ) {
-                FilterChip(
-                    selected = filter.monthKey == null,
-                    onClick = { onSelectMonth(null) },
-                    label = { Text("全部") },
-                    colors = chipColors()
+                FilterMenuItem(
+                    text = "全部城市",
+                    selected = state.filter.city == null,
+                    onClick = {
+                        onSelectCity(null)
+                        showCity = false
+                    }
                 )
-                months.forEach { month ->
-                    FilterChip(
-                        selected = filter.monthKey == month.key,
-                        onClick = { onSelectMonth(month.key) },
-                        label = { Text(month.label) },
-                        colors = chipColors()
+                state.cities.forEach { city ->
+                    FilterMenuItem(
+                        text = city,
+                        selected = state.filter.city == city,
+                        onClick = {
+                            onSelectCity(city)
+                            showCity = false
+                        }
                     )
                 }
             }
         }
     }
+}
+
+/** 筛选行里的一个格子：白底胶囊，选中时整块变成主题色的浅底 */
+@Composable
+private fun FilterPill(
+    text: String,
+    active: Boolean,
+    showArrow: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                if (active) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                } else {
+                    MaterialTheme.colorScheme.surface
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(start = 12.dp, end = if (showArrow) 6.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            // 三格平分一屏，"2026年12月" 放不下就省略；年份前两位丢了不影响认月份
+            fontSize = 13.sp,
+            color = if (active) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (showArrow) {
+            Icon(
+                imageVector = Icons.Filled.ArrowDropDown,
+                contentDescription = null,
+                tint = if (active) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilterMenuItem(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
+            )
+        },
+        onClick = onClick
+    )
 }
 
 @Composable
@@ -347,20 +330,6 @@ private fun NoMatch(modifier: Modifier = Modifier) {
         )
     }
 }
-
-/**
- * 筛选 chip 的配色。
- *
- * M3 默认的选中态是 `secondaryContainer`——在这个 App 里是一块淡紫，
- * 和底栏、按钮、图表用的主题蓝完全不是一个语言。统一压到 primary 的浅色块上。
- */
-@Composable
-private fun chipColors() = FilterChipDefaults.filterChipColors(
-    containerColor = Color.Transparent,
-    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-    selectedLabelColor = MaterialTheme.colorScheme.primary
-)
 
 /**
  * 一趟的卡片。

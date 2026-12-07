@@ -21,18 +21,20 @@ data class MonthOption(val key: String, val label: String)
 /**
  * 列表页当前的筛选条件。
  *
- * 【为什么搜索词也在里面】
- * 搜索和筛选在用户眼里是同一件事：都是「把列表缩小到我关心的那几条」。
- * 分成两套状态，就会出现「清了筛选还留着搜索词」这种半清不净的状态。
+ * 【为什么没有搜索词】
+ * 有了「城市」这一格，再留一个搜索框就是同一件事说两遍：
+ * 想找「上个月往长沙那趟」，点城市比打字快，而且不用想该打「长沙」还是「长沙市」。
+ * 货物不值得单独筛——一条线上拉的货常换，按货物筛出来往往就一两趟，翻两下就找到了。
  */
 data class ListFilter(
-    val query: String = "",
     val onlyUnreceived: Boolean = false,
     /** null = 不限月份 */
-    val monthKey: String? = null
+    val monthKey: String? = null,
+    /** null = 不限城市 */
+    val city: String? = null
 ) {
-    /** 有没有任何一个条件生效，用来决定漏斗图标要不要变色 */
-    val active: Boolean get() = query.isNotBlank() || onlyUnreceived || monthKey != null
+    /** 有没有任何一个条件生效，用来决定那三个格子要不要变色 */
+    val active: Boolean get() = onlyUnreceived || monthKey != null || city != null
 }
 
 /**
@@ -45,6 +47,8 @@ data class TripListUiState(
     val filter: ListFilter = ListFilter(),
     /** 可选的月份：只列真有记录的月份，最近 12 个 */
     val months: List<MonthOption> = emptyList(),
+    /** 可选的城市：从已经录过的分段里长出来，按跑过的次数从多到少 */
+    val cities: List<String> = emptyList(),
     /** 库里一条记录都没有。要跟「筛完没结果」分开：前者该引导记账，后者该提示换个条件 */
     val empty: Boolean = false
 )
@@ -77,7 +81,8 @@ class TripListViewModel @Inject constructor(
 
     val uiState: StateFlow<TripListUiState> =
         combine(repository.observeTrips(), filter) { trips, f ->
-            // 月份选项从全部数据里长出来，不受当前筛选影响——否则筛过一次，可选项就只剩筛完的那几个月
+            // 月份和城市选项都从全部数据里长出来，不受当前筛选影响——
+            // 否则筛过一次，可选项就只剩筛完的那几个月/几个城市，再也选不回去了
             val months = trips
                 .map { it.trip.departDate.monthKey() to it.trip.departDate.monthLabel() }
                 .distinctBy { it.first }
@@ -85,11 +90,22 @@ class TripListViewModel @Inject constructor(
                 .take(12)
                 .map { MonthOption(key = it.first, label = it.second) }
 
+            // 城市按「跑过多少次」排：常跑的地方排前面，选起来少滑一屏
+            val cities = trips
+                .flatMap { t -> t.segments.flatMap { listOf(it.fromPlace, it.toPlace) } }
+                .filter { it.isNotBlank() }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .map { it.key }
+
             TripListUiState(
                 loading = false,
                 items = trips.filter { it.matches(f) }.map { it.toListItem() },
                 filter = f,
                 months = months,
+                cities = cities,
                 empty = trips.isEmpty()
             )
         }.stateIn(
@@ -98,15 +114,16 @@ class TripListViewModel @Inject constructor(
             initialValue = TripListUiState()              // 默认 loading = true
         )
 
-    fun setQuery(query: String) = filter.update { it.copy(query = query) }
-
     fun toggleOnlyUnreceived() = filter.update { it.copy(onlyUnreceived = !it.onlyUnreceived) }
 
     /** 传 null 表示「不限月份」 */
     fun setMonth(monthKey: String?) = filter.update { it.copy(monthKey = monthKey) }
 
-    /** 只清弹窗里的两个条件，不动搜索框——搜索框自己带清除按钮 */
-    fun clearSheetFilter() = filter.update { it.copy(onlyUnreceived = false, monthKey = null) }
+    /** 传 null 表示「不限城市」 */
+    fun setCity(city: String?) = filter.update { it.copy(city = city) }
+
+    /** 三个格子一起清空 */
+    fun clearFilter() = filter.update { ListFilter() }
 
     /**
      * 点「记一趟」：先落一条只有今天日期的记录，拿到 id 再跳详情页。
@@ -143,11 +160,7 @@ class TripListViewModel @Inject constructor(
 }
 
 /**
- * 一趟是否满足筛选条件。
- *
- * 【搜索只匹配三样东西：出发地、目的地、货物】
- * 因为这三样是父亲会在脑子里复述的信息（「上个月往长沙那趟」「拉棉花那些」）。
- * 不去匹配金额和备注：数字记不住，没人会输入「8000」去找一趟。
+ * 一趟是否满足筛选条件。三个条件是「而且」的关系。
  */
 private fun TripWithDetails.matches(f: ListFilter): Boolean {
     if (f.monthKey != null && trip.departDate.monthKey() != f.monthKey) return false
@@ -157,13 +170,13 @@ private fun TripWithDetails.matches(f: ListFilter): Boolean {
         if (!owes) return false
     }
 
-    val q = f.query.trim()
-    if (q.isEmpty()) return true
-    return segments.any { seg ->
-        seg.fromPlace.contains(q, ignoreCase = true) ||
-            seg.toPlace.contains(q, ignoreCase = true) ||
-            seg.cargoName.contains(q, ignoreCase = true)
+    if (f.city != null) {
+        // 城市是精确相等，不是包含：选项本身来自已录入的数据，不会出现「长沙」和「长沙市」两种写法
+        val hit = segments.any { it.fromPlace == f.city || it.toPlace == f.city }
+        if (!hit) return false
     }
+
+    return true
 }
 
 /** "2026-12"，字典序正好等于时间序 */
