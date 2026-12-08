@@ -27,9 +27,9 @@ android {
         applicationId = "cn.yitang.tripbook"
         minSdk = 26
         targetSdk = 35
-        // 第一次正式交给父亲用的版本
-        versionCode = 2
-        versionName = "1.1.0"
+        // 1.1.0 是第一版交给父亲用的；1.2.0 改名「账本」、换轮胎图标
+        versionCode = 3
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
