@@ -403,7 +403,7 @@ fun TripDetailScreen(
     if (askDeleteTrip) {
         ConfirmDialog(
             title = "删除这一趟？",
-            text = "删掉后不再显示在列表里，账目记录会保留。",
+            text = "删掉后从列表移除，30 天内可在「最近删除」里找回。",
             onConfirm = {
                 askDeleteTrip = false
                 viewModel.delete(onDeleted = onBack)
