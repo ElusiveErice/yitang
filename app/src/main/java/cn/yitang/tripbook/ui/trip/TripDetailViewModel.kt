@@ -196,7 +196,9 @@ class TripDetailViewModel @Inject constructor(
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = TripDetailUiState()
+            // 首帧也带上 isNew：顶栏标题要按它显示「新增一趟 / 修改这一趟」，
+            // 用默认值（false）会让新建页闪一下「修改这一趟」
+            initialValue = TripDetailUiState(loading = true, isNew = isNew)
         )
 
     // ---------- 日期（点一下就改，立刻落库） ----------

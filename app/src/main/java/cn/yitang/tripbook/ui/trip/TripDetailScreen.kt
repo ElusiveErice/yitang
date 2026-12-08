@@ -88,7 +88,7 @@ import java.time.LocalDate
  * ============ 结构 ============
  *
  *   Scaffold
- *   ├── topBar        返回 + 标题 + 右上角：新建时是「保存」，编辑时是删除
+ *   ├── topBar        返回 + 标题（新增一趟 / 修改这一趟） + 右上角：新建时是「保存」，编辑时是「删除」
  *   ├── snackbarHost  校验提示（「回家日期不能早于出发日期」这类）
  *   └── LazyColumn
  *       ├── 日期卡      出发 / 回家两行，点一下弹系统日历，选完立刻落库
@@ -196,7 +196,7 @@ fun TripDetailScreen(
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text("这一趟") },
+                title = { Text(if (state.isNew) "新增一趟" else "修改这一趟") },
                 navigationIcon = {
                     IconButton(onClick = requestExit) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -217,11 +217,15 @@ fun TripDetailScreen(
                             )
                         }
                     } else if (state.detail != null) {
-                        IconButton(onClick = { askDeleteTrip = true }) {
-                            Icon(
-                                imageVector = Icons.Filled.Delete,
-                                contentDescription = "删除这一趟",
-                                tint = MaterialTheme.colorScheme.error
+                        // 和左边那个「保存」用同款文字按钮：同一根顶栏里两个位置，
+                        // 一个图标一个文字，看着像两种不同层级的东西。都做成文字，
+                        // 只是颜色不同——保存是主色，删除是错误色。
+                        TextButton(onClick = { askDeleteTrip = true }) {
+                            Text(
+                                text = "删除",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
