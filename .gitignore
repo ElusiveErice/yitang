@@ -34,3 +34,7 @@ Thumbs.db
 captures/
 hs_err_pid*.log
 replay_pid*.log
+
+# 调试用的临时截图 / 界面 dump：以 _ 开头放在项目根，随手产生的，不进版本库
+/_*.png
+/_*.xml
