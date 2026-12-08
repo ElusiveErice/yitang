@@ -159,7 +159,7 @@ fun SettingsScreen(
 }
 
 /** 默认文件名带上日期，同一天导两次也不会互相覆盖（系统会自动加 (1)） */
-private fun backupFileName(): String = "账单备份-${LocalDate.now()}.json"
+private fun backupFileName(): String = "账本备份-${LocalDate.now()}.json"
 
 @Composable
 private fun GroupTitle(text: String) {

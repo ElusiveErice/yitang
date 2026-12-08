@@ -88,14 +88,13 @@ import java.time.LocalDate
  * ============ 结构 ============
  *
  *   Scaffold
- *   ├── topBar        返回 + 标题 + 右上角「确定」
+ *   ├── topBar        返回 + 标题 + 右上角：新建时是「保存」，编辑时是删除
  *   ├── snackbarHost  校验提示（「回家日期不能早于出发日期」这类）
  *   └── LazyColumn
  *       ├── 日期卡      出发 / 回家两行，点一下弹系统日历，选完立刻落库
  *       ├── 账目卡      运费 / 信息费 / 支出 / 毛利
  *       ├── 运输分段    点一行 → 弹窗改；行尾垃圾桶 → 直接删
- *       ├── 本趟支出    点一行 → 弹窗改；行尾垃圾桶 → 直接删
- *       └── 删除这一趟
+ *       └── 本趟支出    点一行 → 弹窗改；行尾垃圾桶 → 直接删
  *
  * ============ 每一条改动仍然即时落库 ============
  * 用户是司机，通常站在车边、加油站、卸货点，一次只干一件事：
@@ -204,8 +203,9 @@ fun TripDetailScreen(
                     }
                 },
                 actions = {
-                    // 只有新建的趟才有这个按钮：点了才算真的记下来、才进列表。
-                    // 编辑旧的趟不需要——改哪条存哪条，本来就是实时生效的。
+                    // 新建的趟：右上角是「保存」，点了才算真的记下来、才进列表。
+                    // 编辑旧的趟：右上角换成删除，改哪条存哪条本来就是实时生效的，
+                    // 顶栏空着也是空着，删这一趟才是这页唯一需要「出口」的动作。
                     if (state.isNew) {
                         TextButton(onClick = { viewModel.saveAndExit(onBack) }) {
                             Text(
@@ -214,6 +214,14 @@ fun TripDetailScreen(
                                 color = MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else if (state.detail != null) {
+                        IconButton(onClick = { askDeleteTrip = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "删除这一趟",
+                                tint = MaterialTheme.colorScheme.error
                             )
                         }
                     }
@@ -329,13 +337,6 @@ fun TripDetailScreen(
                                 onClick = { viewModel.openExpenseDialog(expense) },
                                 onDelete = { viewModel.deleteExpense(expense) }
                             )
-                        }
-                    }
-
-                    item {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        TextButton(onClick = { askDeleteTrip = true }) {
-                            Text("删除这一趟", color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }

@@ -95,7 +95,7 @@ class BackupRepository @Inject constructor(
         } catch (e: Exception) {
             // 解析失败的花样很多（不是 JSON、字段类型不对、空文件），
             // 对用户来说都是同一件事：这文件用不了
-            throw BackupException("这个文件不是「账单」的备份，或者内容已经损坏")
+            throw BackupException("这个文件不是「账本」的备份，或者内容已经损坏")
         }
 
         if (file.schemaVersion > BackupFile.SCHEMA_VERSION) {
