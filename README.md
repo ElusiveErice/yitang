@@ -305,8 +305,8 @@ ViewModel 也分开：`saveCloud(config)` 与 `setUserName(name)` 互不牵连�
 | prod | 无后缀 | 另注册的账号 | `账本` | `yitang-prod` |
 
 ```powershell
-.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha17-test.apk
-.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha17.apk
+.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha18-test.apk
+.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha18.apk
 ```
 
 - `cloud.properties` 按环境分段（`webdav.url` / `webdav.user` / `test.dir` / `test.password` / `prod.user` / `prod.dir` / `prod.password`），仍不进 git；生产密码空着时 `-Penv=prod` 直接构建失败，避免打出一个「装上去就登录失败」的包
@@ -432,7 +432,7 @@ $env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
 
 > **这个 keystore 丢不得**：丢了以后再也签不出能覆盖安装这个 App 的包，只能卸载重装，手机上已有的账要先用「设置 → 导出备份」导出，装完再导入。请把它和密码单独备份一份。
 
-版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha17` / code 26）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
+版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha18` / code 27）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
 
 Android Studio 打开本目录即可（Studio 自带 JBR，不受系统 JAVA_HOME 影响）。
 

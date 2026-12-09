@@ -81,6 +81,7 @@ import cn.yitang.tripbook.data.regions.CityNode
 import cn.yitang.tripbook.data.regions.ProvinceNode
 import cn.yitang.tripbook.data.regions.searchRegions
 import cn.yitang.tripbook.ui.theme.Blue700
+import cn.yitang.tripbook.ui.yiTangFieldColors
 import java.time.LocalDate
 
 /**
@@ -755,19 +756,12 @@ private fun DialogField(
         singleLine = true,
         shape = RoundedCornerShape(10.dp),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        colors = fieldColors(),
+        colors = yiTangFieldColors(),
         modifier = modifier.fillMaxWidth()
     )
 }
 
-/** 输入框配色，DialogField 和 CargoField 共用，保证两个框长得一样 */
-@Composable
-private fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = MaterialTheme.colorScheme.primary,
-    unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-    focusedContainerColor = MaterialTheme.colorScheme.surface,
-    unfocusedContainerColor = MaterialTheme.colorScheme.surface
-)
+/** 输入框配色统一走 ui/FieldColors.kt 的 yiTangFieldColors()，这里不再各写一份 */
 
 /**
  * 城市选择框：长得和输入框完全一样，但点它不弹键盘，而是打开城市选择器。
@@ -800,7 +794,7 @@ private fun CityField(
             singleLine = true,
             label = { Text(label) },
             shape = RoundedCornerShape(10.dp),
-            colors = fieldColors(),
+            colors = yiTangFieldColors(),
             trailingIcon = {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -846,7 +840,7 @@ private fun CargoField(
             label = { Text("货物") },
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
-            colors = fieldColors(),
+            colors = yiTangFieldColors(),
             trailingIcon = {
                 if (options.isNotEmpty()) {
                     ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)

@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import cn.yitang.tripbook.ui.yiTangFieldColors
 
 /**
  * 激活页：装好 App 后看到的第一屏，输对验证码才进得去。
@@ -103,6 +104,7 @@ fun ActivationScreen(
                 singleLine = true,
                 enabled = !checking,
                 shape = RoundedCornerShape(12.dp),
+                colors = yiTangFieldColors(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
             )
 
@@ -117,6 +119,7 @@ fun ActivationScreen(
                 isError = error != null,
                 enabled = !checking,
                 shape = RoundedCornerShape(12.dp),
+                colors = yiTangFieldColors(),
                 // 不让键盘自动大写、不自动纠错：这串码里没有需要「猜」的词
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Ascii,

@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.yitang.tripbook.BuildConfig
 import cn.yitang.tripbook.data.settings.CloudSettings
 import cn.yitang.tripbook.data.sync.CloudConfig
+import cn.yitang.tripbook.ui.yiTangFieldColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -367,6 +368,7 @@ private fun CloudConfigDialog(
                     onValueChange = { url = it },
                     label = { Text("WebDAV 地址") },
                     singleLine = true,
+                    colors = yiTangFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -374,6 +376,7 @@ private fun CloudConfigDialog(
                     onValueChange = { user = it },
                     label = { Text("账号（坚果云登录邮箱）") },
                     singleLine = true,
+                    colors = yiTangFieldColors(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -397,6 +400,7 @@ private fun CloudConfigDialog(
                                 .padding(8.dp)
                         )
                     },
+                    colors = yiTangFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -404,6 +408,7 @@ private fun CloudConfigDialog(
                     onValueChange = { dir = it },
                     label = { Text("云端目录") },
                     singleLine = true,
+                    colors = yiTangFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
@@ -458,7 +463,7 @@ private fun UserNameDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text("用户名") },
+        title = { Text("修改用户名") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -469,6 +474,8 @@ private fun UserNameDialog(
                     // 也不限键盘类型——中文名字必须能打，用默认键盘
                     placeholder = { Text("请输入用户名") },
                     singleLine = true,
+                    // 未聚焦也要看得出这是个框，见 yiTangFieldColors
+                    colors = yiTangFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
