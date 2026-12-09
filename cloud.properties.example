@@ -1,0 +1,15 @@
+# 云盘凭据模板。
+#
+# 用法：把这个文件复制一份、改名成 cloud.properties，填上真值。
+# cloud.properties 已经在 .gitignore 里，不会被提交；本模板会进版本库，里面不能有真密码。
+#
+# 坚果云怎么取这几个值见「当前状态.md」或让豆包再讲一遍：
+#   地址固定 https://dav.jianguoyun.com/dav/
+#   账号是注册邮箱
+#   密码是「应用密码」，不是登录密码
+
+webdav.url=https://dav.jianguoyun.com/dav/
+webdav.user=you@example.com
+webdav.password=在这里填应用密码
+# 云端存快照的目录（相对上面那个地址），不需要斜杠
+webdav.dir=账本

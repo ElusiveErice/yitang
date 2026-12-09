@@ -8,6 +8,9 @@ dist/
 # 本机配置，别人 clone 后要自己生成
 local.properties
 
+# 云盘凭据（WebDAV 账号 + 应用密码），只存在于本机
+cloud.properties
+
 # 签名材料：密钥和密码都不能进 git
 keystore.properties
 keystore/
