@@ -1,0 +1,100 @@
+package cn.yitang.tripbook.data.sync
+
+/**
+ * ============ 从「合并结果」到「具体动哪几行」 ============
+ *
+ * `MergeEngine` 回答「两边都认的账是什么样」，这一步回答「为了变成那样，本机要插哪些、改哪些、删哪些」。
+ * 两件事分开的原因是：前者是最容易出错的地方，需要能脱离数据库反复测；
+ * 后者只是比对集合，写错了立刻会在界面上看得出来。
+ *
+ * 【为什么比的是「内容」而不是「时间戳」】
+ * 时间戳只能说明哪边新，不能说明「这条在本机已经是最新的了」。
+ * 如果只看时间戳，每次同步都会把每一行都重写一遍——
+ * 界面会闪、数据库会白白产生一堆写操作，而且墓碑的「撤销」会被反复触发。
+ * 比内容才能得出「这次同步其实什么都不用做」这个结论，从而跳过上传。
+ */
+object SyncDiff {
+
+    fun plan(local: SyncSnapshot, merged: SyncSnapshot): SyncPlan {
+
+        // ---------- 趟 ----------
+        val localTrips = local.trips.associateBy { it.uuid }
+        val mergedTripUuids = merged.trips.mapTo(HashSet()) { it.uuid }
+
+        val tripsToUpsert = merged.trips.filter { incoming ->
+            val kept = localTrips[incoming.uuid]
+            kept == null || kept.header() != incoming.header()
+        }
+        // 合并结果里没有的趟，说明它被删掉了。主单不会进墓碑表，
+        // 这一条只是兜底：正常流程里删除是软删，行还在，只是 deletedAt 变了
+        val tripsToDelete = localTrips.keys.filter { it !in mergedTripUuids }
+
+        // ---------- 分段 ----------
+        val localSegments = local.trips.flatMap { it.segments }.associateBy { it.uuid }
+        val mergedSegments = merged.trips.flatMap { it.segments }.associateBy { it.uuid }
+
+        val segmentsToUpsert = mergedSegments.values.filter { localSegments[it.uuid] != it }
+        val segmentsToDelete = localSegments.keys.filter { it !in mergedSegments }
+
+        // ---------- 支出 ----------
+        val localExpenses = local.trips.flatMap { it.expenses }.associateBy { it.uuid }
+        val mergedExpenses = merged.trips.flatMap { it.expenses }.associateBy { it.uuid }
+
+        val expensesToUpsert = mergedExpenses.values.filter { localExpenses[it.uuid] != it }
+        val expensesToDelete = localExpenses.keys.filter { it !in mergedExpenses }
+
+        // ---------- 墓碑 ----------
+        val localTombstones = local.tombstones.associateBy { it.key() }
+        val mergedTombstones = merged.tombstones.associateBy { it.key() }
+
+        val tombstonesToUpsert = mergedTombstones.values.filter { localTombstones[it.key()] != it }
+        // 合并结果里没有说明这条墓碑被撤了（对面在删除之后又改过那一行，删除作废）
+        val tombstonesToDelete = localTombstones.values.filter { it.key() !in mergedTombstones }
+
+        return SyncPlan(
+            tripsToUpsert = tripsToUpsert,
+            tripsToDelete = tripsToDelete,
+            segmentsToUpsert = segmentsToUpsert,
+            segmentsToDelete = segmentsToDelete,
+            expensesToUpsert = expensesToUpsert,
+            expensesToDelete = expensesToDelete,
+            tombstonesToUpsert = tombstonesToUpsert,
+            tombstonesToDelete = tombstonesToDelete
+        )
+    }
+
+    /** 只比这一趟本身的字段，孩子各自单独比——否则补一段路就会被判成「整趟要重写」 */
+    private fun SyncTrip.header(): SyncTrip = copy(segments = emptyList(), expenses = emptyList())
+
+    private fun SyncTombstone.key(): String = "$tableName#$uuid"
+}
+
+/**
+ * 一次同步要落到本机数据库上的动作。
+ *
+ * 全部按 uuid 描述，不出现本机自增 id：写入那层负责把 uuid 翻译成行——
+ * 有就改、没有就插，插入时用这个 uuid 认领一条新行。
+ */
+data class SyncPlan(
+    val tripsToUpsert: List<SyncTrip>,
+    val tripsToDelete: List<String>,
+    val segmentsToUpsert: List<SyncSegment>,
+    val segmentsToDelete: List<String>,
+    val expensesToUpsert: List<SyncExpense>,
+    val expensesToDelete: List<String>,
+    val tombstonesToUpsert: List<SyncTombstone>,
+    val tombstonesToDelete: List<SyncTombstone>
+) {
+    /** 什么都没变——这时连上传都该跳过，云端那份就是最新的 */
+    val isEmpty: Boolean
+        get() = tripsToUpsert.isEmpty() && tripsToDelete.isEmpty() &&
+            segmentsToUpsert.isEmpty() && segmentsToDelete.isEmpty() &&
+            expensesToUpsert.isEmpty() && expensesToDelete.isEmpty() &&
+            tombstonesToUpsert.isEmpty() && tombstonesToDelete.isEmpty()
+
+    val changeCount: Int
+        get() = tripsToUpsert.size + tripsToDelete.size +
+            segmentsToUpsert.size + segmentsToDelete.size +
+            expensesToUpsert.size + expensesToDelete.size +
+            tombstonesToUpsert.size + tombstonesToDelete.size
+}
