@@ -2,19 +2,26 @@ package cn.yitang.tripbook.data.sync
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.Base64
+import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * ============ 直接跟坚果云的 WebDAV 说话 ============
  *
- * 没有引 OkHttp，也没有引任何「云盘 SDK」：
- * 需要的能力只有三个动词（GET / PUT / MKCOL）+ 一个 ETag 头，
- * 200 行 `HttpURLConnection` 就够了。多引一个依赖，就多一份要跟着升级、
- * 在低版本 Android 上行为不一致的东西，而它省下的代码不到这里的一半。
+ * 需要的能力只有三个动词（GET / PUT / MKCOL）+ 一个 ETag 头。
+ *
+ * 【为什么这里用了 OkHttp，而别处一行依赖都不肯加】
+ * 第一版是拿 `HttpURLConnection` 手写的，真机上一点同步就报「连不上云盘」。
+ * 原因不是网络，而是 `setRequestMethod("MKCOL")` 会抛
+ * `ProtocolException: Invalid HTTP method`——这个类只认 GET/POST/HEAD/OPTIONS/PUT/DELETE/TRACE，
+ * 而 WebDAV 建目录只能用 MKCOL。要么手写 SSL socket 拼 HTTP，要么用支持任意方法的客户端，
+ * 后者显然更靠谱。代价是包大 1 MB 左右，换来的是不用自己处理分块、重定向和连接复用。
  *
  * 【ETag 是这套东西唯一的并发保护】
  * 两台手机可能同时上传。若不管，后传的会把先传的整份覆盖掉——
@@ -29,20 +36,24 @@ import javax.inject.Singleton
 @Singleton
 class WebDavClient @Inject constructor() {
 
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
     suspend fun fetch(config: CloudConfig, fileName: String): RemoteFile? = withContext(Dispatchers.IO) {
-        val conn = open(config, fileName, "GET")
-        try {
-            when (val code = conn.responseCode) {
-                200 -> {
-                    val body = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-                    RemoteFile(body = body, etag = conn.getHeaderField("ETag")?.trim('"'))
-                }
+        val request = baseRequest(config, config.fileUrl(fileName)).get().build()
+        client.newCall(request).execute().use { response ->
+            when (val code = response.code) {
+                200 -> RemoteFile(
+                    body = response.body?.string().orEmpty(),
+                    etag = response.header("ETag")?.trim('"')
+                )
                 404 -> null
                 401, 403 -> throw CloudAuthException()
                 else -> throw CloudException("读取云端失败（HTTP $code）", code)
             }
-        } finally {
-            conn.disconnect()
         }
     }
 
@@ -58,69 +69,45 @@ class WebDavClient @Inject constructor() {
         body: String,
         ifMatch: String?
     ): String? = withContext(Dispatchers.IO) {
-        val bytes = body.toByteArray(Charsets.UTF_8)
-        val conn = open(config, fileName, "PUT", upload = bytes.size)
-        try {
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            ifMatch?.let { conn.setRequestProperty("If-Match", "\"$it\"") }
-            conn.outputStream.use { it.write(bytes) }
-            when (val code = conn.responseCode) {
-                200, 201, 204 -> conn.getHeaderField("ETag")?.trim('"')
+        val builder = baseRequest(config, config.fileUrl(fileName))
+            .put(body.toRequestBody(JSON))
+        // 【别给它加引号】RFC 7232 要求 ETag 带双引号（"abc"），但坚果云返回的就是不带引号的裸串，
+        // 你按 RFC 补上引号，它反而认不出来、一律当版本冲突回 412——真机上卡在这里过，
+        // 表现是「云端一直在被另一台手机改动」，其实只有一台手机。原样传它给的那串。
+        ifMatch?.let { builder.header("If-Match", it) }
+        client.newCall(builder.build()).execute().use { response ->
+            when (val code = response.code) {
+                200, 201, 204 -> response.header("ETag")?.trim('"')
                 412 -> throw CloudConflictException()
                 401, 403 -> throw CloudAuthException()
                 else -> throw CloudException("上传失败（HTTP $code）", code)
             }
-        } finally {
-            conn.disconnect()
         }
     }
 
     /** 建目录。已存在时服务端回 405，这不算失败 */
     suspend fun ensureDirectory(config: CloudConfig) = withContext(Dispatchers.IO) {
-        val conn = open(config, null, "MKCOL")
-        try {
-            when (val code = conn.responseCode) {
+        val request = baseRequest(config, config.fileUrl(null))
+            .method("MKCOL", null)
+            .build()
+        client.newCall(request).execute().use { response ->
+            when (val code = response.code) {
                 201, 405 -> Unit
                 401, 403 -> throw CloudAuthException()
                 // 409 = 父目录不存在；这里父目录是 WebDAV 根，正常不会发生
                 else -> throw CloudException("创建云端目录失败（HTTP $code）", code)
             }
-        } finally {
-            conn.disconnect()
         }
     }
 
-    private fun open(
-        config: CloudConfig,
-        fileName: String?,
-        method: String,
-        upload: Int = -1
-    ): HttpURLConnection {
-        val url = config.fileUrl(fileName)
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.requestMethod = method
-        conn.connectTimeout = CONNECT_TIMEOUT_MS
-        conn.readTimeout = READ_TIMEOUT_MS
-        conn.instanceFollowRedirects = true
-        // 坚果云不收 100-continue 那一套，等它反而多一次往返
-        conn.setRequestProperty("Expect", "")
-        conn.setRequestProperty("Authorization", basicAuth(config.user, config.password))
-        if (upload >= 0) {
-            conn.doOutput = true
-            conn.setFixedLengthStreamingMode(upload)
-        }
-        return conn
-    }
+    private fun baseRequest(config: CloudConfig, url: String): Request.Builder =
+        Request.Builder()
+            .url(url)
+            // 坚果云要的是 Basic auth + 应用密码，用户名里有 @，必须交给 Credentials 去编码
+            .header("Authorization", Credentials.basic(config.user, config.password))
 
-    private fun basicAuth(user: String, password: String): String {
-        // 用户名里有 @，所以必须走 Base64，不能自己拼
-        val raw = "$user:$password".toByteArray(Charsets.UTF_8)
-        return "Basic " + Base64.getEncoder().encodeToString(raw)
-    }
-
-    companion object {
-        private const val CONNECT_TIMEOUT_MS = 15_000
-        private const val READ_TIMEOUT_MS = 30_000
+    private companion object {
+        val JSON = "application/json; charset=utf-8".toMediaType()
     }
 }
 

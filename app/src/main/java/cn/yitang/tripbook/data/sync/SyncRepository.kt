@@ -115,9 +115,14 @@ class SyncRepository @Inject constructor(
         val plan = SyncDiff.plan(local, merged)
         val applied = applier.apply(plan)
 
-        // 第一次同步（云端还没有文件）必须上传，否则对面永远看不到；
-        // 其余情况只有真的改了东西才传，避免每次打开都写云端、白耗额度
-        val needUpload = remoteFile == null || !plan.isEmpty
+        /*
+         * 要不要上传，看的是「云端那份是不是已经等于合并结果」，不是「本机要不要改」。
+         *
+         * 这两件事在真机上分过家：父亲那台新记了一趟，本机当然不需要改（这趟本来就在），
+         * 于是按下「本机不用改」就跳过上传，云端永远是空的——两边翻脸了还没人报错。
+         * 云端没有文件、少了趟、少了墓碑，都得传。
+         */
+        val needUpload = remoteFile == null || !sameBook(remote, merged)
         if (needUpload) {
             val stamped = merged.copy(generatedAt = now, deviceId = deviceStore.deviceId())
             client.put(
@@ -144,8 +149,7 @@ class SyncRepository @Inject constructor(
         )
     }
 
-    private fun parseSnapshot(body: String): SyncSnapshot {
-        if (body.isBlank()) return SyncSnapshot()
+    private fun parseSnapshot(body: String): SyncSnapshot {        if (body.isBlank()) return SyncSnapshot()
         return try {
             json.decodeFromString(SyncSnapshot.serializer(), body)
         } catch (e: Exception) {
@@ -157,6 +161,25 @@ class SyncRepository @Inject constructor(
     private companion object {
         const val MAX_ATTEMPTS = 3
     }
+}
+
+/**
+ * 两份快照是不是同一本账。
+ *
+ * 【为什么不直接比整个对象】
+ * `generatedAt` / `deviceId` 每次都不一样，比整个对象永远「不同」，
+ * 那就变成每次同步都上传一遍，白耗每月的上传额度。
+ *
+ * 【为什么不按住顺序比】
+ * 列表顺序是拍快照那台机器定的。正常两边排法一致，
+ * 但只要有一边是旧版本写上去的，顺序就可能不同——按 uuid 配成字典再比，
+ * 顺序无关，也不会把「同一批行」误判成「不一样」。
+ */
+internal fun sameBook(a: SyncSnapshot, b: SyncSnapshot): Boolean {
+    if (a.trips.associateBy { it.uuid } != b.trips.associateBy { it.uuid }) return false
+    val left = a.tombstones.associateBy { it.tableName + "#" + it.uuid }
+    val right = b.tombstones.associateBy { it.tableName + "#" + it.uuid }
+    return left == right
 }
 
 sealed interface SyncOutcome {

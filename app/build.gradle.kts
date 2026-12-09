@@ -105,6 +105,9 @@ dependencies {
 
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.serialization.json)
+    // 云同步要发 MKCOL 这种非标准方法，标准 HttpURLConnection 会直接抛
+    // ProtocolException: Invalid HTTP method，所以换 OkHttp
+    implementation(libs.okhttp)
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
