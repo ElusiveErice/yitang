@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  调试包（applicationId 带 .dev 后缀）在桌面上单独显示成「账本(开发)」，
+  免得和测试包、正式包在同一个手机里混成三个一模一样的「账本」图标。
+-->
+<resources>
+    <string name="app_name">账本(开发)</string>
+</resources>

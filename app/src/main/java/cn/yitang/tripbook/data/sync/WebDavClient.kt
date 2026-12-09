@@ -122,7 +122,15 @@ data class CloudConfig(
     val baseUrl: String = "https://dav.jianguoyun.com/dav/",
     val user: String = "",
     val password: String = "",
-    val dir: String = "账本"
+    /**
+     * 目录默认必须是空串，不能是「账本」。
+     *
+     * `resolveCloudConfig` 的规矩是「空 → 用内置值」。如果这里默认写成「账本」，
+     * 那么「一个字段都没存过」的 `CloudConfig()` 传进去，dir 天然非空，
+     * 就会被当成「手填过账本」，内置的 `账本-test` / 环境目录永远生效不了。
+     * 真正的兜底值放在 `CloudConfigStore.DEFAULT_DIR`。
+     */
+    val dir: String = ""
 ) {
     val isConfigured: Boolean
         get() = user.isNotBlank() && password.isNotBlank() && baseUrl.isNotBlank()

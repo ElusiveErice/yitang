@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.yitang.tripbook.BuildConfig
 import cn.yitang.tripbook.data.settings.CloudSettings
 import cn.yitang.tripbook.data.sync.CloudConfig
 import java.time.Instant
@@ -244,6 +245,15 @@ private fun CloudCard(
             return@SettingCard
         }
 
+        /*
+         * 环境写在第一行：同一个界面，连的是测试目录还是父母那本真账，
+         * 光看账号和目录名未必反应得过来。装错包时这一行是唯一能立刻发现的线索。
+         */
+        InfoRow(
+            title = "环境",
+            value = if (BuildConfig.ENV == "prod") "生产" else "测试"
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         InfoRow(title = "账号", value = cloud.config.user)
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         InfoRow(title = "云端目录", value = cloud.config.dir)

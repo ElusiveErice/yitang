@@ -287,6 +287,27 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 
 反过来，城市选择器、删除确认、同步结果提示保留点外关闭——选择器点外面取消是标准交互，删错了能重来，提示框没有输入可丢。
 
+### 两套环境：测试的脏数据别碰真账本
+
+联调如果和生产共用一个账号一个目录，试功能的空快照、改坏的数据会直接落在父亲的真账本上。所以从 alpha11 起按构建参数分两套：
+
+| 环境 | 包 | 账号 | 目录 | 应用密码名 |
+|---|---|---|---|---|
+| test | `-test` 后缀；调试包 `-dev` 且包名 `cn.yitang.tripbook.dev` | 现有账号 | `账本-test` | `yitang-test` |
+| prod | 无后缀 | 另注册的账号 | `账本` | `yitang-prod` |
+
+```powershell
+.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha11-test.apk
+.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha11.apk
+```
+
+- `cloud.properties` 按环境分段（`webdav.url` / `webdav.user` / `test.dir` / `test.password` / `prod.user` / `prod.dir` / `prod.password`），仍不进 git；生产密码空着时 `-Penv=prod` 直接构建失败，避免打出一个「装上去就登录失败」的包
+- 设置页「云同步」顶部有一行「环境：测试 / 生产」，装完看一眼就知道手上是哪个包
+- 只分两套，不分三套：开发和测试用的是同一批数据、同一套密码，多一套只会多一份要维护的配置
+- **为什么生产要单独账号**：应用密码是账号范围的权限，一个密码能读写账号下所有目录。同账号分目录挡得住手滑，挡不住 APK 外流后有人拿它写生产
+- **环境戳**：手填值一直优先于内置值，但换包后旧手填值会挡住新内置值（装生产包还在读测试账）。所以手填时记一笔 `ENV|USER|DIR`，读的时候对不上就整份忽略
+- **坑**：`CloudConfig` 的 `dir` 默认值一度是 `"账本"`，而「什么都没存过」传的是 `CloudConfig()`，于是它被当成手填值，内置的 `账本-test` 永远不生效。默认值必须是空串，兜底值只放在 `CloudConfigStore.DEFAULT_DIR`——用空对象表示「没存过」时，每个字段的默认值都得是空的
+
 ## 代码怎么读（建议顺序）
 
 按「数据从哪来 → 怎么存 → 怎么显示」读，不要一上来就看 Screen。
@@ -340,14 +361,17 @@ $env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
 
 ```powershell
 $env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
-.\gradlew.bat :app:assembleRelease      # 产物 app/build/outputs/apk/release/app-release.apk
+.\gradlew.bat :app:assembleRelease             # 测试环境包（默认）→ app-release.apk
+.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产环境包 → 连生产账号
 ```
+
+不传 `-Penv` 就是测试包，文件名带 `-test` 后缀；生产包不带后缀。原因和取值见上文「两套环境」。
 
 签名材料在项目根：`keystore/yitang-release.jks` + `keystore.properties`（密码 `yitang2026`，别名 `yitang`）。两者都在 `.gitignore` 里，永远不会进版本库。`app/build.gradle.kts` 读不到 `keystore.properties` 时回退到 debug 签名，保证别人 clone 下来也能构建。
 
 > **这个 keystore 丢不得**：丢了以后再也签不出能覆盖安装这个 App 的包，只能卸载重装，手机上已有的账要先用「设置 → 导出备份」导出，装完再导入。请把它和密码单独备份一份。
 
-版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里，`versionName = "1.0.0"`。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
+版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha11` / code 20）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
 
 Android Studio 打开本目录即可（Studio 自带 JBR，不受系统 JAVA_HOME 影响）。
 

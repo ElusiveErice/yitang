@@ -58,17 +58,42 @@ class CloudConfigStore @Inject constructor(
         deriveDeviceName(androidId)
     }
 
+    /**
+     * 当前这套内置配置的指纹：环境 + 账号 + 目录。
+     *
+     * 不含密码，故意如此：同一环境里换一条密码（比如重新生成），用户手填的其他项不该被清掉，
+     * 密码错了会在同步时报 401，改一格就行。而「环境 / 账号 / 目录」任何一项变了，
+     * 说明这是另一个账本，旧的手填值就完全不该再用了。
+     */
+    private val envStamp: String
+        get() = "${BuildConfig.ENV}|${BuildConfig.WEBDAV_USER}|${BuildConfig.WEBDAV_DIR}"
+
     val settings: Flow<CloudSettings> = context.cloudDataStore.data.map { prefs ->
-        CloudSettings(
-            config = resolveCloudConfig(
-                saved = CloudConfig(
+        /*
+         * 【环境戳：换了环境就不再认手填值】
+         * 手填过的值一直优先于内置值，这是对的——但「换了个包、内置的目录和账号都变了」
+         * 之后还认旧值，就会一直连到上一个环境的账本上：装了生产包却还在读测试账。
+         * 所以手填时记一笔「当时的环境」，读的时候对不上就整份忽略，落回当前内置值。
+         * 同环境里用户手填的照样优先（戳一致）。
+         */
+        val sameEnv = prefs[KEY_ENV_STAMP].orEmpty() == envStamp
+        val resolved = resolveCloudConfig(
+            saved = if (sameEnv) {
+                CloudConfig(
                     baseUrl = prefs[KEY_URL].orEmpty(),
                     user = prefs[KEY_USER].orEmpty(),
                     password = prefs[KEY_PASSWORD].orEmpty(),
                     dir = prefs[KEY_DIR].orEmpty()
-                ),
-                builtIn = builtInConfig()
-            ),
+                )
+            } else {
+                // 注意：这里必须是「四项全空」的 CloudConfig。CloudConfig 的默认值本身就是空的，
+                // 若哪天有人给 data class 的某个字段塞了非空默认值，这里就会把内置值挡掉。
+                CloudConfig()
+            },
+            builtIn = builtInConfig()
+        )
+        CloudSettings(
+            config = resolved,
             deviceName = prefs[KEY_DEVICE_NAME].orEmpty().ifBlank { derivedDeviceName },
             lastSyncAt = prefs[KEY_LAST_SYNC],
             lastError = prefs[KEY_LAST_ERROR]
@@ -83,6 +108,7 @@ class CloudConfigStore @Inject constructor(
             prefs[KEY_USER] = config.user.trim()
             prefs[KEY_PASSWORD] = config.password.trim()
             prefs[KEY_DIR] = config.dir.trim().ifBlank { DEFAULT_DIR }
+            prefs[KEY_ENV_STAMP] = envStamp
         }
     }
 
@@ -159,3 +185,6 @@ private val KEY_DIR = stringPreferencesKey("webdav_dir")
 private val KEY_DEVICE_NAME = stringPreferencesKey("device_name")
 private val KEY_LAST_SYNC = longPreferencesKey("last_sync_at")
 private val KEY_LAST_ERROR = stringPreferencesKey("last_error")
+
+/** 手填这套配置时用的是哪个环境，见 CloudConfigStore.envStamp */
+private val KEY_ENV_STAMP = stringPreferencesKey("cloud_env_stamp")
