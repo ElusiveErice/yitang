@@ -38,13 +38,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,11 +73,22 @@ fun TripListScreen(
     viewModel: TripListViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val refresh by viewModel.refresh.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
     // 回收站是整页共用的一层：列表底部有入口，全空的时候也有入口，
     // 状态放在这里而不是放在某个分支里，两处入口才能打开同一个弹层
     var showTrash by remember { mutableStateOf(false) }
 
+    // 下拉的结果只在这里说一次，说完就清掉。
+    // 用 snackbar 而不是弹框：下拉是随手动作，弹框一挡，刚拉到的列表反而看不见
+    LaunchedEffect(refresh.message) {
+        val message = refresh.message ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.consumeRefreshMessage()
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             // 标题居中（微信那种）：左右两个按钮各占一头，标题在正中间，
             // 视线不用横着扫。顶栏文案和底栏 tab 用同一个词，免得同一个页面两个名字
@@ -129,34 +144,48 @@ fun TripListScreen(
                     onSelectMonth = viewModel::setMonth,
                     onSelectCity = viewModel::setCity
                 )
-                if (state.items.isEmpty()) {
-                    NoMatch(modifier = Modifier.weight(1f))
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 8.dp,
-                            bottom = 24.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(items = state.items, key = { it.id }) { item ->
-                            TripCard(
-                                item = item,
-                                onClick = { onOpenTrip(item.id, false) },
-                                onToggleReceived = viewModel::setFreightReceived
-                            )
-                        }
-                        // 入口放列表最末尾：需要它的人是「刚删完发现删错了」，
-                        // 那一刻他就在列表里，往下滑就能找到；平时它也不占视线
-                        if (state.deleted.isNotEmpty()) {
-                            item(key = "trash-entry") {
-                                TrashEntry(
-                                    count = state.deleted.size,
-                                    onClick = { showTrash = true }
+                /*
+                 * 下拉刷新只包住列表这一块，筛选行不跟着往下走——
+                 * 否则整页都在移动，看着像整页在刷新，其实只是列表在拉数据。
+                 *
+                 * 【为什么「筛完没结果」那个框也能拉】
+                 * 它的内容不滚，Material3 收不到 nested scroll，所以拉不动。
+                 * 这是有意的取舍：那种状态下用户更需要的是清掉筛选，而不是再等一次网络。
+                 */
+                PullToRefreshBox(
+                    isRefreshing = refresh.running,
+                    onRefresh = viewModel::refreshFromCloud,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (state.items.isEmpty()) {
+                        NoMatch(modifier = Modifier.fillMaxSize())
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 0.dp,
+                                bottom = 24.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(items = state.items, key = { it.id }) { item ->
+                                TripCard(
+                                    item = item,
+                                    onClick = { onOpenTrip(item.id, false) },
+                                    onToggleReceived = viewModel::setFreightReceived
                                 )
+                            }
+                            // 入口放列表最末尾：需要它的人是「刚删完发现删错了」，
+                            // 那一刻他就在列表里，往下滑就能找到；平时它也不占视线
+                            if (state.deleted.isNotEmpty()) {
+                                item(key = "trash-entry") {
+                                    TrashEntry(
+                                        count = state.deleted.size,
+                                        onClick = { showTrash = true }
+                                    )
+                                }
                             }
                         }
                     }

@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cn.yitang.tripbook.data.local.model.TripWithDetails
 import cn.yitang.tripbook.data.repository.TripRepository
+import cn.yitang.tripbook.data.sync.SyncOutcome
+import cn.yitang.tripbook.data.sync.SyncRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -56,6 +58,20 @@ data class TripListUiState(
 )
 
 /**
+ * 下拉刷新那一下的状态。
+ *
+ * 【为什么不塞进 [TripListUiState]】
+ * 那个 state 是「数据库 + 筛选条件」算出来的纯投影，每次数据一变整份重建。
+ * 把「正在拉取」「刚才那句话」混进去，就得在 combine 里带上一个跟账目无关的流，
+ * 以后每加一个临时状态都要再动一次那条 combine。两件事分开放。
+ */
+data class RefreshState(
+    val running: Boolean = false,
+    /** 一次性提示，界面弹完 snackbar 就调 consumeRefreshMessage 清掉 */
+    val message: String? = null
+)
+
+/**
  * 列表页的 ViewModel。
  *
  * 【这个类为什么这么短】
@@ -76,7 +92,8 @@ data class TripListUiState(
  */
 @HiltViewModel
 class TripListViewModel @Inject constructor(
-    private val repository: TripRepository
+    private val repository: TripRepository,
+    private val sync: SyncRepository
 ) : ViewModel() {
 
     private val filter = MutableStateFlow(ListFilter())
@@ -184,6 +201,74 @@ class TripListViewModel @Inject constructor(
             runCatching { repository.restoreTrip(tripId) }
         }
     }
+
+    // ---------- 下拉刷新 ----------
+
+    private val _refresh = MutableStateFlow(RefreshState())
+    val refresh: StateFlow<RefreshState> = _refresh
+
+    /** 上一次下拉的时刻，用来挡掉手指一抖连拉两下 */
+    private var lastRefreshAt = 0L
+
+    /**
+     * 下拉 = 「我现在就要最新的」。
+     *
+     * 【为什么直接调 sync.sync() 而不是新写一套拉取】
+     * 同步是一整圈「读云端 → 合并 → 落库 → 回传」。只拉不传会让本机的新账一直挂在本地，
+     * 而用户按不下拉的这一刻，正是他最可能刚记完一笔的时候。
+     * SyncRepository 里那把 mutex 保证它和自动同步、设置页的手动同步不会同时上传。
+     *
+     * 【为什么关掉自动同步也允许下拉】
+     * 那个开关管的是「App 自己什么时候花流量」，下拉是用户明确要求的，
+     * 用一个开关把显式动作也锁死，只会让人以为坏了。
+     *
+     * 【结果为什么是一句话而不是弹框】
+     * 弹框是手动同步的产物（他专门去点了一个按钮，值得一个确认）。
+     * 下拉是随手动作，做完了给一句「已经是最新的」就够，失败也只用一句话说清。
+     */
+    fun refreshFromCloud() {
+        if (_refresh.value.running) return
+        val now = System.currentTimeMillis()
+        // 手一抖容易连拉两下；5 秒内只认第一次
+        if (now - lastRefreshAt < REFRESH_COOLDOWN_MS) return
+        lastRefreshAt = now
+        _refresh.value = RefreshState(running = true)
+
+        viewModelScope.launch {
+            val outcome = runCatching { sync.sync() }
+                .getOrElse { SyncOutcome.Failed(it.message ?: "未知错误") }
+            _refresh.value = RefreshState(running = false, message = refreshSummary(outcome))
+        }
+    }
+
+    fun consumeRefreshMessage() {
+        _refresh.update { it.copy(message = null) }
+    }
+
+    private companion object {
+        const val REFRESH_COOLDOWN_MS = 5_000L
+    }
+}
+
+/**
+ * 下拉结束后那句话。和设置页弹框是同一套口径，只是更短——
+ * 弹出的 snackbar 只有一行，长了会被截断。
+ *
+ * 【为什么这里不报条数】
+ * `changedRows` 数的是「落库的行」：一趟里改了一个分段也算两行。
+ * 报给用户就变成「改了一趟却说同步过来 2 项」，像是多出一趟账。
+ * 所以下拉只说「有没有拉到新东西」，具体的行数留给设置页那次手动同步去说。
+ */
+internal fun refreshSummary(outcome: SyncOutcome): String = when (outcome) {
+    is SyncOutcome.Success -> when {
+        outcome.changedRows > 0 -> "拉到了新改动"
+        outcome.uploaded -> "这台手机的改动已经传上去了"
+        else -> "已经是最新的"
+    }
+
+    is SyncOutcome.AuthFailed -> "登录失败：${outcome.reason}"
+    is SyncOutcome.Failed -> "同步失败：${outcome.reason}"
+    SyncOutcome.NotConfigured -> "还没配置云盘，去设置里填一下"
 }
 
 /**

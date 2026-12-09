@@ -262,7 +262,7 @@ private fun CloudCard(
             text = if (autoSync) {
                 "打开 App 时自动拉一次，记完账十几秒后自动上传。"
             } else {
-                "关着：只有点「立即同步」才会和云端交换账目。"
+                "关着：只有下拉列表或点「立即同步」才会和云端交换账目。"
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -30,8 +30,8 @@ android {
         // 1.1.0 是第一版交给父亲用的；1.2.0 改名「账本」、换轮胎图标
         // 2.0.0 是云同步版，在 feature/cloud-sync 分支上开发；
         // versionCode 从 3 直接跳到 10，一眼能看出「这不是 1.x」
-        versionCode = 13
-        versionName = "2.0.0-alpha4"
+        versionCode = 14
+        versionName = "2.0.0-alpha5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
