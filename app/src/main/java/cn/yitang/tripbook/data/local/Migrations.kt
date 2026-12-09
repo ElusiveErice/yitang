@@ -761,3 +761,95 @@ val MIGRATION_8_9 = object : Migration(8, 9) {
         db.execSQL("DROP TABLE IF EXISTS `receivables`")
     }
 }
+
+/**
+ * 数据库 v9 → v10 迁移：为「两台手机共用一个账本」准备身份、时间戳和墓碑。
+ *
+ * 【这次只加列，不重建表】
+ * 要加的东西全是新增列（uuid / originDevice / updatedAt）加一张新表，
+ * 属于 SQLite 的 `ALTER TABLE ADD COLUMN` 能覆盖的范围，一条语句一行数据不用搬。
+ * 前几次那套「抄临时表 → 重建 → 灌回」只在**删列**时才必需（API 26 的 SQLite 没有 DROP COLUMN）。
+ * 能少搬一次就少一次把账搬丢的机会。
+ *
+ * 【uuid 怎么给老数据补】
+ * SQLite 没有 uuid 函数，但拼一段 v4 格式的十六进制就够了：
+ * 4 段随机字节当主体，第 13 位固定写 '4'（版本号），第 17 位取 '89ab' 之一（变体位）。
+ * 它不需要密码学强度，只需要「两台手机各自随机生成、撞上的概率可以忽略」。
+ *
+ * 【为什么 UPDATE 之后再建唯一索引】
+ * 唯一索引建在空字符串上是会失败的（已有的行全是 ''）。
+ * 所以顺序是：加列 → 填满 → 再建索引。反过来会有一条报错，整次迁移回滚，App 打不开。
+ *
+ * 【老的 updatedAt 填什么】
+ * 主单本来就有 updatedAt，不动。分段从来没有这个字段，就借用它所属那一趟的 updatedAt——
+ * 分段都是在详情页里跟着那一趟改的，这个近似值比「现在」更接近事实，
+ * 也不会让一条三年前的账看起来像今天才动过（那样它会在合并时无脑压过对面）。
+ * 支出用 createdAt 回填：那一笔记完之后从没被改过，创建时刻就是最后动过它的时刻。
+ */
+val MIGRATION_9_10 = object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+
+        // ---------- 1. trips：uuid + originDevice ----------
+        db.execSQL("ALTER TABLE `trips` ADD COLUMN `uuid` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE `trips` ADD COLUMN `originDevice` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("UPDATE `trips` SET `uuid` = $UUID_V4_SQL WHERE `uuid` = ''")
+        db.execSQL("UPDATE `trips` SET `originDevice` = 'legacy' WHERE `originDevice` = ''")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_trips_uuid` ON `trips` (`uuid`)")
+
+        // ---------- 2. trip_segments：uuid + originDevice + updatedAt ----------
+        db.execSQL("ALTER TABLE `trip_segments` ADD COLUMN `uuid` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE `trip_segments` ADD COLUMN `originDevice` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE `trip_segments` ADD COLUMN `updatedAt` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("UPDATE `trip_segments` SET `uuid` = $UUID_V4_SQL WHERE `uuid` = ''")
+        db.execSQL("UPDATE `trip_segments` SET `originDevice` = 'legacy' WHERE `originDevice` = ''")
+        db.execSQL(
+            """
+            UPDATE `trip_segments`
+            SET `updatedAt` = COALESCE(
+                (SELECT `updatedAt` FROM `trips` WHERE `trips`.`id` = `trip_segments`.`tripId`),
+                0
+            )
+            WHERE `updatedAt` = 0
+            """.trimIndent()
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_trip_segments_uuid` ON `trip_segments` (`uuid`)")
+
+        // ---------- 3. expenses：uuid + originDevice + updatedAt ----------
+        db.execSQL("ALTER TABLE `expenses` ADD COLUMN `uuid` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE `expenses` ADD COLUMN `originDevice` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE `expenses` ADD COLUMN `updatedAt` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("UPDATE `expenses` SET `uuid` = $UUID_V4_SQL WHERE `uuid` = ''")
+        db.execSQL("UPDATE `expenses` SET `originDevice` = 'legacy' WHERE `originDevice` = ''")
+        db.execSQL("UPDATE `expenses` SET `updatedAt` = `createdAt` WHERE `updatedAt` = 0")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_expenses_uuid` ON `expenses` (`uuid`)")
+
+        // ---------- 4. 墓碑表 ----------
+        // 分段的删除原来是物理删除，删了就什么都不剩，另一台手机拉下来会把它「复活」。
+        // 这张表只记「哪一条 uuid 在哪一刻被删了」，不加任何外键：
+        // 它要能独立存在，主单被彻底清理掉也不影响它回答「这一行曾经存在过」。
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `deleted_rows` (
+              `uuid` TEXT NOT NULL,
+              `tableName` TEXT NOT NULL,
+              `deletedAt` INTEGER NOT NULL,
+              `originDevice` TEXT NOT NULL,
+              PRIMARY KEY(`uuid`, `tableName`)
+            )
+            """.trimIndent()
+        )
+    }
+}
+
+/**
+ * 在 SQL 里拼一个 v4 格式的 uuid。
+ *
+ * 输出形如 `3f2b19c4-8a1d-4e77-9c02-5b6f0d1a2f9e`。
+ * 不引 `uuid()` 之类函数：Android 自带的 SQLite 版本差异很大，
+ * 只依赖 `hex(randomblob(n))` 和 `random()` 这两个从 3.x 起就有的东西。
+ */
+private const val UUID_V4_SQL =
+    "lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || " +
+        "substr(lower(hex(randomblob(2))), 2) || '-' || " +
+        "substr('89ab', abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))), 2) || '-' || " +
+        "lower(hex(randomblob(6)))"

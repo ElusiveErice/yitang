@@ -6,6 +6,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import cn.yitang.tripbook.core.Money
+import java.util.UUID
 
 /**
  * 行程里的一段运输。
@@ -34,7 +35,8 @@ import cn.yitang.tripbook.core.Money
         )
     ],
     indices = [
-        Index("tripId")
+        Index("tripId"),
+        Index(value = ["uuid"], unique = true)
     ]
 )
 data class TripSegment(
@@ -65,7 +67,29 @@ data class TripSegment(
      */
     @ColumnInfo(defaultValue = "0")
     val freightReceived: Boolean = false,
-    val distanceKm: Int? = null
+    val distanceKm: Int? = null,
+
+    /**
+     * 【v10：跨设备身份】同 [cn.yitang.tripbook.data.local.entity.Trip.uuid]。
+     * 分段是最容易被两台手机同时碰的一张表（一个人补路线、另一个人改运费），
+     * 所以它比主单更需要一个稳定的身份。
+     */
+    @ColumnInfo(defaultValue = "")
+    val uuid: String = UUID.randomUUID().toString(),
+
+    /** 哪台手机建的（v10）。只记出生地，不随后续修改而变 */
+    @ColumnInfo(defaultValue = "")
+    val originDevice: String = "",
+
+    /**
+     * 最后改动时间（v10）。
+     *
+     * 分段原来只有「插入」这一个时间点，没有改动记录——
+     * 因为以前没有第二个写入者，改完就是最新的。
+     * 有了两台手机，就必须能回答「这两个版本哪个更新」，否则合并只能靠猜。
+     */
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 val TripSegment.freight: Money get() = Money(freightCents)

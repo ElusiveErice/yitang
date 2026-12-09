@@ -5,6 +5,7 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import cn.yitang.tripbook.data.local.dao.TripDao
+import cn.yitang.tripbook.data.local.entity.DeletedRow
 import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.Trip
 import cn.yitang.tripbook.data.local.entity.TripSegment
@@ -21,14 +22,20 @@ import cn.yitang.tripbook.data.local.entity.TripSegment
  * 【v9 只剩三张表】
  * trips（一趟）/ trip_segments（一段运输）/ expenses（一笔支出）。
  * 原来的 receivables、payments 从没被任何界面写过，已在 MIGRATION_8_9 里删掉。
+ *
+ * 【v10 多了一张，但它不是账】
+ * deleted_rows 是删除墓碑，只回答「这一条 uuid 什么时候被删的」。
+ * 界面上没有任何入口能看到它，备份也不导出它——它存在的唯一理由是让另一台手机知道
+ * 「这条不是我这边漏了，是被人删了」。
  */
 @Database(
     entities = [
         Trip::class,
         TripSegment::class,
-        Expense::class
+        Expense::class,
+        DeletedRow::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -52,7 +59,8 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_5_6,
                 MIGRATION_6_7,
                 MIGRATION_7_8,
-                MIGRATION_8_9
+                MIGRATION_8_9,
+                MIGRATION_9_10
             )
     }
 }

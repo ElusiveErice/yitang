@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -139,7 +140,12 @@ class BackupRepository @Inject constructor(
                             freightCents = s.freightCents,
                             infoFeeCents = s.infoFeeCents,
                             freightReceived = s.freightReceived,
-                            distanceKm = s.distanceKm
+                            distanceKm = s.distanceKm,
+                            // v10：备份文件里没有身份字段，导入即视为「这台手机新建的记录」，
+                            // 各生成一个新 uuid。备份功能在 2.0 会被 Excel 导出取代，这里不做更细的处理
+                            uuid = UUID.randomUUID().toString(),
+                            originDevice = IMPORT_DEVICE,
+                            updatedAt = backupTrip.updatedAt
                         )
                     )
                     segmentIdMap[s.id] = newSegmentId
@@ -160,7 +166,10 @@ class BackupRepository @Inject constructor(
                             // 好过整份文件被拒绝
                             date = runCatching { LocalDate.parse(e.date) }.getOrDefault(LocalDate.now()),
                             photoPath = e.photoPath,
-                            createdAt = e.createdAt
+                            createdAt = e.createdAt,
+                            uuid = UUID.randomUUID().toString(),
+                            originDevice = IMPORT_DEVICE,
+                            updatedAt = e.createdAt
                         )
                     )
                     addedExpenses++
@@ -224,5 +233,12 @@ private fun BackupTrip.toEntity(reuseId: Boolean) = Trip(
     updatedAt = updatedAt,
     deletedAt = null,
     // 备份里只有用户认过的账，导进来就是确认状态
-    confirmed = true
+    confirmed = true,
+    // v10：导入的趟也是这台手机上的「新记录」，给一个新身份；
+    // originDevice 写 import 而不是本机 id，是为了以后排查「这条到底哪来的」
+    uuid = UUID.randomUUID().toString(),
+    originDevice = IMPORT_DEVICE
 )
+
+/** 备份导入产生的记录统一记这个出处，和真实设备 id 区分开 */
+private const val IMPORT_DEVICE = "import"

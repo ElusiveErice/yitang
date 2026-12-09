@@ -1,11 +1,13 @@
 package cn.yitang.tripbook.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import cn.yitang.tripbook.core.Money
 import java.time.LocalDate
+import java.util.UUID
 
 /**
  * 支出类型。v2 按实际记账习惯收窄到 5 类：
@@ -39,7 +41,8 @@ enum class ExpenseCategory(val label: String) {
     indices = [
         Index("tripId"),
         Index("date"),
-        Index("category")
+        Index("category"),
+        Index(value = ["uuid"], unique = true)
     ]
 )
 data class Expense(
@@ -53,7 +56,23 @@ data class Expense(
     val date: LocalDate = LocalDate.now(),
     /** 小票照片的本地相对路径 */
     val photoPath: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+
+    /** 【v10：跨设备身份】同 [cn.yitang.tripbook.data.local.entity.Trip.uuid] */
+    @ColumnInfo(defaultValue = "")
+    val uuid: String = UUID.randomUUID().toString(),
+
+    /** 哪台手机建的（v10）。只记出生地，不随后续修改而变 */
+    @ColumnInfo(defaultValue = "")
+    val originDevice: String = "",
+
+    /**
+     * 最后改动时间（v10）。理由同 [cn.yitang.tripbook.data.local.entity.TripSegment.updatedAt]：
+     * 两支手机都记同一趟时，合并必须先知道哪一版更新。
+     * 老数据按 createdAt 回填——那一笔记完之后从没被改过，创建时刻就是最后动过它的时刻。
+     */
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 val Expense.amount: Money get() = Money(amountCents)

@@ -2,13 +2,17 @@ package cn.yitang.tripbook.data.repository
 
 import androidx.room.withTransaction
 import cn.yitang.tripbook.data.local.AppDatabase
+import cn.yitang.tripbook.data.local.entity.DeletedRow
 import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.ExpenseCategory
 import cn.yitang.tripbook.data.local.entity.Trip
 import cn.yitang.tripbook.data.local.entity.TripSegment
 import cn.yitang.tripbook.data.local.model.TripWithDetails
+import cn.yitang.tripbook.data.settings.DeviceStore
+import cn.yitang.tripbook.data.sync.HybridClock
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -58,10 +62,22 @@ data class ExpenseDraft(
  */
 @Singleton
 class TripRepository @Inject constructor(
-    private val database: AppDatabase
+    private val database: AppDatabase,
+    private val clock: HybridClock,
+    private val deviceStore: DeviceStore
 ) {
 
     private val tripDao get() = database.tripDao()
+
+    /**
+     * 每次写库前先取这两样：这台手机是谁、现在是什么时刻。
+     *
+     * 【为什么时间戳不能各方法自己调 System.currentTimeMillis()】
+     * 一次用户动作往往要写好几行（删一段要重排后面所有段），
+     * 用同一个戳才能让对面看到「这一批是同一次改动」，
+     * 否则会出现「第 3 段新、第 2 段旧」这种半截状态，合并后顺序会乱。
+     */
+    private suspend fun device(): String = deviceStore.deviceId()
 
     fun observeTrips(): Flow<List<TripWithDetails>> = tripDao.observeTrips()
 
@@ -82,20 +98,22 @@ class TripRepository @Inject constructor(
      * 这次删除是**同步等它删完再退出页面**，不会再出现「删一半页面就退了」。
      */
     suspend fun createTrip(departDate: LocalDate = LocalDate.now()): Long {
-        val now = System.currentTimeMillis()
+        val now = clock.now()
         return tripDao.insertTrip(
             Trip(
                 departDate = departDate,
                 returnDate = null,
                 createdAt = now,
                 updatedAt = now,
-                confirmed = false
+                confirmed = false,
+                uuid = UUID.randomUUID().toString(),
+                originDevice = device()
             )
         )
     }
 
     /** 点「确定」：这趟正式生效，开始出现在列表里 */
-    suspend fun confirmTrip(tripId: Long) = tripDao.confirmTrip(tripId)
+    suspend fun confirmTrip(tripId: Long) = tripDao.confirmTrip(tripId, clock.now())
 
     /**
      * 丢掉这一趟（物理删除，连同分段、支出、欠款一起）。
@@ -108,7 +126,12 @@ class TripRepository @Inject constructor(
 
     /** 改出发 / 回家日期。填了回家日期，这趟就自动算「已结束」（状态是推导出来的） */
     suspend fun updateDates(tripId: Long, departDate: LocalDate, returnDate: LocalDate?) =
-        tripDao.updateDates(tripId = tripId, departDate = departDate, returnDate = returnDate)
+        tripDao.updateDates(
+            tripId = tripId,
+            departDate = departDate,
+            returnDate = returnDate,
+            now = clock.now()
+        )
 
     /**
      * 新增或修改一段运输。
@@ -122,6 +145,7 @@ class TripRepository @Inject constructor(
      */
     suspend fun saveSegment(tripId: Long, segmentId: Long?, draft: SegmentDraft) =
         database.withTransaction {
+            val now = clock.now()
             if (segmentId == null) {
                 tripDao.insertSegment(
                     TripSegment(
@@ -132,7 +156,10 @@ class TripRepository @Inject constructor(
                         cargoName = draft.cargoName.trim(),
                         weightTon = draft.weightTon,
                         freightCents = draft.freightCents,
-                        infoFeeCents = draft.infoFeeCents
+                        infoFeeCents = draft.infoFeeCents,
+                        uuid = UUID.randomUUID().toString(),
+                        originDevice = device(),
+                        updatedAt = now
                     )
                 )
             } else {
@@ -144,7 +171,8 @@ class TripRepository @Inject constructor(
                         cargoName = draft.cargoName.trim(),
                         weightTon = draft.weightTon,
                         freightCents = draft.freightCents,
-                        infoFeeCents = draft.infoFeeCents
+                        infoFeeCents = draft.infoFeeCents,
+                        updatedAt = now
                     )
                 )
             }
@@ -156,11 +184,30 @@ class TripRepository @Inject constructor(
      * 为什么要重排：界面上显示的是「第 N 段」，编号直接来自 sortIndex。
      * 删掉第 2 段后如果不重排，剩下的会显示成「第 1 段、第 3 段、第 4 段」。
      * 同一事务里做，不会出现「删了但没排完」的中间状态。
+     *
+     * 【v10：删之前先立墓碑】
+     * 行本身还是真删——界面、统计、备份看到的都是「这一行不存在」，
+     * 只是顺手在 deleted_rows 里记一条「这个 uuid 在某时刻没了」。
+     * 没有它，另一台手机拉到快照看不见这一段，只会以为自己这边缺了数据，
+     * 然后把它重新插回来——删掉的段就这么复活了。
+     *
+     * 重排也要用同一个 now：整批改动共用一个戳，对面才知道这是一次动作的产物。
      */
     suspend fun deleteSegment(tripId: Long, segmentId: Long) = database.withTransaction {
+        val now = clock.now()
+        tripDao.segmentById(segmentId)?.let { row ->
+            tripDao.insertTombstone(
+                DeletedRow(
+                    uuid = row.uuid,
+                    tableName = DeletedRow.TABLE_SEGMENTS,
+                    deletedAt = now,
+                    originDevice = device()
+                )
+            )
+        }
         tripDao.deleteSegment(segmentId)
         tripDao.segmentIdsInOrder(tripId).forEachIndexed { index, id ->
-            tripDao.setSortIndex(id, index)
+            tripDao.setSortIndex(id, index, now)
         }
     }
 
@@ -179,9 +226,13 @@ class TripRepository @Inject constructor(
      * 现在删是真删，撤销是重新插回来，任何时刻数据库里都只有一份真相。
      */
     suspend fun restoreSegment(tripId: Long, segment: TripSegment) = database.withTransaction {
-        tripDao.insertSegment(segment)
+        val now = clock.now()
+        // v10：撤销删除要把墓碑一起撤掉，否则对面会认为「这条已经被删了」，
+        // 下一次同步又把刚救回来的这一段删掉一遍
+        tripDao.dropTombstone(segment.uuid, DeletedRow.TABLE_SEGMENTS)
+        tripDao.insertSegment(segment.copy(updatedAt = now))
         tripDao.segmentIdsInOrder(tripId).forEachIndexed { index, id ->
-            tripDao.setSortIndex(id, index)
+            tripDao.setSortIndex(id, index, now)
         }
     }
 
@@ -192,7 +243,7 @@ class TripRepository @Inject constructor(
      * 界面上那个标签翻个颜色就是全部反馈。
      */
     suspend fun setFreightReceived(segmentId: Long, received: Boolean) =
-        tripDao.setFreightReceived(segmentId = segmentId, received = received)
+        tripDao.setFreightReceived(segmentId = segmentId, received = received, now = clock.now())
 
     suspend fun saveExpense(
         tripId: Long,
@@ -200,34 +251,69 @@ class TripRepository @Inject constructor(
         draft: ExpenseDraft,
         date: LocalDate
     ) = database.withTransaction {
+        val now = clock.now()
         if (expenseId == null) {
             tripDao.insertExpense(
                 Expense(
                     tripId = tripId,
                     category = draft.category,
                     amountCents = draft.amountCents,
-                    date = date
+                    date = date,
+                    createdAt = now,
+                    uuid = UUID.randomUUID().toString(),
+                    originDevice = device(),
+                    updatedAt = now
                 )
             )
         } else {
             val existing = tripDao.expenseById(expenseId) ?: return@withTransaction
             tripDao.updateExpense(
-                existing.copy(category = draft.category, amountCents = draft.amountCents)
+                existing.copy(
+                    category = draft.category,
+                    amountCents = draft.amountCents,
+                    updatedAt = now
+                )
             )
         }
     }
 
-    suspend fun deleteExpense(expenseId: Long) = tripDao.deleteExpense(expenseId)
+    /**
+     * 删一笔支出（v10 起先立墓碑再真删，理由同 [deleteSegment]）。
+     * 支出没有排序，不需要重排。
+     */
+    suspend fun deleteExpense(expenseId: Long) = database.withTransaction {
+        val now = clock.now()
+        tripDao.expenseById(expenseId)?.let { row ->
+            tripDao.insertTombstone(
+                DeletedRow(
+                    uuid = row.uuid,
+                    tableName = DeletedRow.TABLE_EXPENSES,
+                    deletedAt = now,
+                    originDevice = device()
+                )
+            )
+        }
+        tripDao.deleteExpense(expenseId)
+    }
 
     /**
      * 撤销「删掉这一笔支出」：把原来那一行连 id 一起插回去。
      *
      * 支出挂在整趟上、没有排序概念，所以不像分段那样还要重排。
      */
-    suspend fun restoreExpense(expense: Expense) = tripDao.insertExpense(expense)
+    suspend fun restoreExpense(expense: Expense) = database.withTransaction {
+        val now = clock.now()
+        tripDao.dropTombstone(expense.uuid, DeletedRow.TABLE_EXPENSES)
+        tripDao.insertExpense(expense.copy(updatedAt = now))
+    }
 
-    /** 软删除，真正的 SQL 在 DAO 里（只打 deletedAt 时间戳） */
-    suspend fun softDelete(tripId: Long) = tripDao.softDeleteTrip(tripId)
+    /**
+     * 软删除，真正的 SQL 在 DAO 里（只打 deletedAt 时间戳）。
+     *
+     * v10 起，这个 deletedAt 同时就是这一趟的**墓碑**：
+     * 主单不走 deleted_rows，因为它自己那行还在库里，deletedAt 已经说明了一切。
+     */
+    suspend fun softDelete(tripId: Long) = tripDao.softDeleteTrip(tripId, clock.now())
 
     // ---------- 最近删除（v26） ----------
 
@@ -246,7 +332,7 @@ class TripRepository @Inject constructor(
      * 恢复只需要清掉 deletedAt：分段和支出当初根本没被删，
      * 所以捞回来是完完整整的一趟，连 sortIndex 和收款标记都在。
      */
-    suspend fun restoreTrip(tripId: Long) = tripDao.restoreTrip(tripId)
+    suspend fun restoreTrip(tripId: Long) = tripDao.restoreTrip(tripId, clock.now())
 
     /**
      * 清掉删除超过 [keepDays] 天的趟。
@@ -260,8 +346,12 @@ class TripRepository @Inject constructor(
      * 每次列表页初始化跑一次即可，不需要定时任务。
      */
     suspend fun purgeTrash(keepDays: Long = TRASH_KEEP_DAYS): Int {
-        val before = System.currentTimeMillis() - keepDays * 24 * 60 * 60 * 1000
-        return tripDao.purgeDeletedBefore(before)
+        // v10：用混合时钟而不是系统时间——「多久以前」这个概念也得跟写库时用的是同一把尺子，
+        // 否则手机时间往回跳过之后，一批刚删的东西会被当成过期数据立刻清掉
+        val before = clock.now() - keepDays * 24 * 60 * 60 * 1000
+        val deleted = tripDao.purgeDeletedBefore(before)
+        tripDao.purgeTombstonesBefore(before)
+        return deleted
     }
 
     companion object {

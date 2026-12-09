@@ -2,9 +2,11 @@ package cn.yitang.tripbook.data.local.dao
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import cn.yitang.tripbook.data.local.entity.DeletedRow
 import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.Trip
 import cn.yitang.tripbook.data.local.entity.TripSegment
@@ -173,8 +175,8 @@ interface TripDao {
     suspend fun segmentIdsInOrder(tripId: Long): List<Long>
 
     /** 收紧密集排序：删掉中间某段后，后面的 sortIndex 会有空洞，重新排成 0,1,2… */
-    @Query("UPDATE trip_segments SET sortIndex = :sortIndex WHERE id = :segmentId")
-    suspend fun setSortIndex(segmentId: Long, sortIndex: Int)
+    @Query("UPDATE trip_segments SET sortIndex = :sortIndex, updatedAt = :now WHERE id = :segmentId")
+    suspend fun setSortIndex(segmentId: Long, sortIndex: Int, now: Long)
 
     /**
      * 只改「运费收到没」这一列。
@@ -183,8 +185,8 @@ interface TripDao {
      * 而列表页点一下标签时并没有这一行（手上只有展示模型）。
      * 单独一条 UPDATE 只碰一列，也不会有「覆盖了别处刚改的字段」的风险。
      */
-    @Query("UPDATE trip_segments SET freightReceived = :received WHERE id = :segmentId")
-    suspend fun setFreightReceived(segmentId: Long, received: Boolean)
+    @Query("UPDATE trip_segments SET freightReceived = :received, updatedAt = :now WHERE id = :segmentId")
+    suspend fun setFreightReceived(segmentId: Long, received: Boolean, now: Long)
 
     // ---------- 支出 ----------
 
@@ -208,6 +210,42 @@ interface TripDao {
 
     @Query("SELECT COUNT(*) FROM expenses WHERE tripId = :tripId")
     suspend fun countExpenses(tripId: Long): Int
+
+    // ---------- 同步（v10） ----------
+
+    /**
+     * 全库最新的一次改动时刻，三条查询取最大。
+     *
+     * HybridClock 用它在进程启动时给自己定基准：手机时间是可以被回拨的
+     * （手动改、跨时区、出厂后没对时），只要发出去的时间戳比库里已有的还小，
+     * 合并时这条改动就会被当成「旧版本」直接丢掉——而且丢掉的是刚刚记的账。
+     */
+    @Query(
+        "SELECT COALESCE(MAX(m), 0) FROM (" +
+            "SELECT MAX(`updatedAt`) AS m FROM `trips` " +
+            "UNION ALL SELECT MAX(`updatedAt`) FROM `trip_segments` " +
+            "UNION ALL SELECT MAX(`updatedAt`) FROM `expenses`" +
+            ")"
+    )
+    suspend fun maxUpdatedAt(): Long
+
+    /**
+     * 记一条墓碑。onConflict REPLACE：同一条被删两次（撤销后又删）时，
+     * 后一次的时间戳才是真的，不能因为主键冲突把新时间留下旧的那份。
+     */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTombstone(row: DeletedRow)
+
+    /** 撤销删除：墓碑先撤掉，再把行插回来。两步必须在同一个事务里，否则中途崩溃会留下「行在、墓碑也在」 */
+    @Query("DELETE FROM deleted_rows WHERE uuid = :uuid AND tableName = :tableName")
+    suspend fun dropTombstone(uuid: String, tableName: String)
+
+    /** 同步时整批取走。数据量是「一年删过多少段/多少笔」，几百条，一次读完最简单 */
+    @Query("SELECT * FROM deleted_rows ORDER BY deletedAt")
+    suspend fun tombstones(): List<DeletedRow>
+
+    @Query("DELETE FROM deleted_rows WHERE deletedAt < :before")
+    suspend fun purgeTombstonesBefore(before: Long): Int
 
     // ---------- 备份（v20） ----------
 

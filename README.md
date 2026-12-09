@@ -77,6 +77,7 @@ app/src/main/assets/regions.txt   内置地名，每行「省|市|区县」，33
 5. **利润只在一个地方算**：`ProfitCalculator`，纯函数，已有单元测试覆盖。
 6. **能推导的字段不存库**：日期区间本身就是事实，`trip_segments.sortIndex` 之外没有任何「进度类」列。连「在途 / 已结束」这种推导出来的状态也在 v13 删掉了——推导出来也没人看。
 7. **地名放 assets，不放源码**：3398 条地名写进 Kotlin 会撑大 `<clinit>`（JVM 单方法 64KB 上限），放 `assets/regions.txt` 后在 IO 线程解析一次，界面用 `StateFlow` 拿。
+8. **每条记录都有跨设备身份（v10）**：`uuid` 出生时生成、永不改变，`id` 退回「本机行号」的角色。改任何一行都要用 `HybridClock.now()` 盖时间戳，不用 `System.currentTimeMillis()`——两台手机的表不准，时间倒退一次就会让刚记的账在合并时被判成旧版本。删除一律先立墓碑（`deleted_rows`），否则另一台拉下来会把删掉的段复活。
 
 ## 数据库表
 
@@ -85,6 +86,7 @@ app/src/main/assets/regions.txt   内置地名，每行「省|市|区县」，33
 | `trips` | 行程总单（一趟） |
 | `trip_segments` | 分段，`tripId` 外键 + `sortIndex` 排序；`weightTon` 是这一车拉了多少吨（0 = 没填）；`freightReceived` 是这段运费收到没 |
 | `expenses` | 支出流水，挂整趟，`segmentId` 预留按段归属 |
+| `deleted_rows` | 删除墓碑（v10）。只记「哪一条 uuid 在哪一刻被删了」，界面、统计、备份都不读它；同步时用它告诉另一台手机「这条是被人删了，不是漏了」 |
 
 ## 数据结构演进
 
@@ -99,6 +101,7 @@ app/src/main/assets/regions.txt   内置地名，每行「省|市|区县」，33
 | v7 | `trip_segments` 加 `weightTon`（吨）：这一车拉了多少吨 | `MIGRATION_6_7`：一条 `ALTER TABLE ADD COLUMN weightTon REAL NOT NULL DEFAULT 0` |
 | v8 | `trip_segments` 加 `freightReceived`：这段运费收到没 | `MIGRATION_7_8`：一条 `ALTER TABLE ADD COLUMN freightReceived INTEGER NOT NULL DEFAULT 0`，老数据一律算「未收」 |
 | v9 | 删掉 `receivables`、`payments` 两张表（从来没有任何界面写入过） | `MIGRATION_8_9`：两条 `DROP TABLE`（先子表后父表），没有数据要搬 |
+| v10 | 三张账表各加 `uuid`（跨设备身份）和 `originDevice`（哪台手机建的）；`trip_segments` / `expenses` 再加 `updatedAt`（合并时判谁更新的唯一依据）；新增 `deleted_rows` 墓碑表 | `MIGRATION_9_10`：七条 `ALTER TABLE ADD COLUMN` + 用 `hex(randomblob())` 拼 v4 uuid 回填老数据 + 三个唯一索引 + 建墓碑表。全是加列，一张表都没搬 |
 
 v2 之后：路线不再存在总单上，改由分段推导；欠款不再按货主汇总，改为按趟查看 + 一个总额。
 

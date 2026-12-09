@@ -1,9 +1,11 @@
 package cn.yitang.tripbook.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import java.time.LocalDate
+import java.util.UUID
 
 /**
  * 行程总单 —— 你爸嘴里说的「一趟」。
@@ -26,7 +28,8 @@ import java.time.LocalDate
     tableName = "trips",
     indices = [
         Index("departDate"),
-        Index("deletedAt")
+        Index("deletedAt"),
+        Index(value = ["uuid"], unique = true)
     ]
 )
 data class Trip(
@@ -40,5 +43,28 @@ data class Trip(
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null,
     /** false = 刚点「记一趟」还没点确定，只存在于详情页，不进列表 */
-    val confirmed: Boolean = true
+    val confirmed: Boolean = true,
+
+    /**
+     * 【v10：跨设备身份】
+     *
+     * 自增 id 是「本机第几条」，两台手机各从 1 数起，id=5 在父亲那边完全是另一趟账。
+     * 一旦要同步，id 就不能再当身份用了——合并时按 id 对齐必然把两条不同的账当成一条。
+     *
+     * 所以每条记录出生时生成一个 UUID，**从此不再改变**，
+     * 自增 id 退回它本来的角色：本机行号，只给外键和界面 key 用。
+     * `updatedAt` 也不再只是「最后改动时间」，它是同步时判定谁更新的唯一依据。
+     */
+    @ColumnInfo(defaultValue = "")
+    val uuid: String = UUID.randomUUID().toString(),
+
+    /**
+     * 这条记录是在哪台手机上创建的（v10）。
+     *
+     * 只记「出生地」，不随后续修改而变：同步时两边对同一条改出两个版本，
+     * 界面要能说清「这条是妈那台记的」，而不是给用户看两个 uuid。
+     * 具体是父亲的手机还是母亲的手机，由 deviceId 在设置页里对应的名字决定。
+     */
+    @ColumnInfo(defaultValue = "")
+    val originDevice: String = ""
 )
