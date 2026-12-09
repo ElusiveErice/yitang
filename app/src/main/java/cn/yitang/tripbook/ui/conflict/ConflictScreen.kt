@@ -107,7 +107,7 @@ fun ConflictScreen(
 @Composable
 private fun Explainer() {
     Text(
-        text = "下面这些是两台手机在同一段时间里各记的一条。如果其实是同一次出车，" +
+        text = "下面这些是在同一段时间里各记的一条。如果其实是同一次出车，" +
             "留下记对的那条就行；如果确实跑了两趟，点「都留着」。",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -228,7 +228,7 @@ private fun EmptyState(modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.titleMedium
         )
         Text(
-            text = "两台手机记到同一段时间时，这里会出现一张卡片让你挑。",
+            text = "同一段时间里各记了一条时，这里会出现一张卡片让你挑。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

@@ -4,8 +4,10 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
+import cn.yitang.tripbook.data.local.dao.DeviceProfileDao
 import cn.yitang.tripbook.data.local.dao.TripDao
 import cn.yitang.tripbook.data.local.entity.DeletedRow
+import cn.yitang.tripbook.data.local.entity.DeviceProfile
 import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.IgnoredPair
 import cn.yitang.tripbook.data.local.entity.Trip
@@ -32,6 +34,10 @@ import cn.yitang.tripbook.data.local.entity.TripSegment
  * 【v11 又多了 ignored_pairs】
  * 同样是同步的辅助表：「这一对趟不是重复的，以后别再问」。
  * 它和墓碑一样跟着快照走、只增不删，理由见实体注释。
+ *
+ * 【v12 多了 devices】
+ * 用户名表：「这台手机叫什么」从本机 DataStore 搬进库、跟着快照走。
+ * 它不是账，但它决定了别的手机怎么称呼这条账的主人，所以必须同步。
  */
 @Database(
     entities = [
@@ -39,15 +45,18 @@ import cn.yitang.tripbook.data.local.entity.TripSegment
         TripSegment::class,
         Expense::class,
         DeletedRow::class,
-        IgnoredPair::class
+        IgnoredPair::class,
+        DeviceProfile::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun tripDao(): TripDao
+
+    abstract fun deviceProfileDao(): DeviceProfileDao
 
     companion object {
         const val NAME = "yitang.db"
@@ -67,7 +76,8 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_7_8,
                 MIGRATION_8_9,
                 MIGRATION_9_10,
-                MIGRATION_10_11
+                MIGRATION_10_11,
+                MIGRATION_11_12
             )
     }
 }

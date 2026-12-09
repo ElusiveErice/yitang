@@ -3,6 +3,7 @@ package cn.yitang.tripbook.data.sync
 import androidx.room.withTransaction
 import cn.yitang.tripbook.data.local.AppDatabase
 import cn.yitang.tripbook.data.local.entity.DeletedRow
+import cn.yitang.tripbook.data.local.entity.DeviceProfile
 import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.ExpenseCategory
 import cn.yitang.tripbook.data.local.entity.IgnoredPair
@@ -95,6 +96,15 @@ class SyncApplier @Inject constructor(
             plan.ignoredPairsToAdd.forEach {
                 val (a, b) = IgnoredPair.ordered(it.uuidA, it.uuidB)
                 dao.insertIgnoredPair(IgnoredPair(uuidA = a, uuidB = b, createdAt = now))
+            }
+
+            // ---------- 写用户名 ----------
+            // 按 deviceId 覆盖。updatedAt 一定用快照里那个值：
+            // 在这里盖「现在」会把本机改名判成最新的，把对面真正新的名字顶掉
+            plan.devicesToUpsert.forEach {
+                database.deviceProfileDao().upsert(
+                    DeviceProfile(deviceId = it.deviceId, name = it.name, updatedAt = it.updatedAt)
+                )
             }
         }
         return plan.changeCount

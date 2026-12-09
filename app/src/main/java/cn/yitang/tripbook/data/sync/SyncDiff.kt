@@ -63,6 +63,11 @@ object SyncDiff {
         val localPairs = local.ignoredPairs.mapTo(HashSet()) { it.key() }
         val ignoredPairsToAdd = merged.ignoredPairs.filter { it.key() !in localPairs }
 
+        // ---------- 用户名 ----------
+        // 和应用别的行一样只看「内容一不一样」：同一份名字不该被反复写一遍
+        val localDevices = local.devices.associateBy { it.deviceId }
+        val devicesToUpsert = merged.devices.filter { localDevices[it.deviceId] != it }
+
         return SyncPlan(
             tripsToUpsert = tripsToUpsert,
             tripsToDelete = tripsToDelete,
@@ -72,7 +77,8 @@ object SyncDiff {
             expensesToDelete = expensesToDelete,
             tombstonesToUpsert = tombstonesToUpsert,
             tombstonesToDelete = tombstonesToDelete,
-            ignoredPairsToAdd = ignoredPairsToAdd
+            ignoredPairsToAdd = ignoredPairsToAdd,
+            devicesToUpsert = devicesToUpsert
         )
     }
 
@@ -100,7 +106,9 @@ data class SyncPlan(
     val tombstonesToUpsert: List<SyncTombstone>,
     val tombstonesToDelete: List<SyncTombstone>,
     /** 要补插的「这一对不是重复」，见 [SyncIgnoredPair] */
-    val ignoredPairsToAdd: List<SyncIgnoredPair> = emptyList()
+    val ignoredPairsToAdd: List<SyncIgnoredPair> = emptyList(),
+    /** 要写的用户名（对面改了名，或者本机新装还没名字） */
+    val devicesToUpsert: List<SyncDevice> = emptyList()
 ) {
     /** 什么都没变——这时连上传都该跳过，云端那份就是最新的 */
     val isEmpty: Boolean
@@ -108,14 +116,14 @@ data class SyncPlan(
             segmentsToUpsert.isEmpty() && segmentsToDelete.isEmpty() &&
             expensesToUpsert.isEmpty() && expensesToDelete.isEmpty() &&
             tombstonesToUpsert.isEmpty() && tombstonesToDelete.isEmpty() &&
-            ignoredPairsToAdd.isEmpty()
+            ignoredPairsToAdd.isEmpty() && devicesToUpsert.isEmpty()
 
     val changeCount: Int
         get() = tripsToUpsert.size + tripsToDelete.size +
             segmentsToUpsert.size + segmentsToDelete.size +
             expensesToUpsert.size + expensesToDelete.size +
             tombstonesToUpsert.size + tombstonesToDelete.size +
-            ignoredPairsToAdd.size
+            ignoredPairsToAdd.size + devicesToUpsert.size
 }
 
 /** 要写进库的一段路，外加它挂在哪一趟上——入库时要靠这个父 uuid 找本机的 tripId */

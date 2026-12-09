@@ -81,6 +81,7 @@ fun SettingsScreen(
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val conflictCount by viewModel.conflictCount.collectAsStateWithLifecycle()
+    val userName by viewModel.userName.collectAsStateWithLifecycle()
     // 没选过就是跟随系统，开关显示的状态得和实际画出来的一致
     val darkChecked = state.darkMode ?: isSystemInDarkTheme()
 
@@ -116,8 +117,10 @@ fun SettingsScreen(
             /*
              * 「本机」= 只影响这台手机、换了手机就该重新设一遍的东西。
              * 「云同步」= 两台手机共用一份账、和坚果云有关的东西。
-             * 手机名字放这一组：它只是界面上的称呼，快照里带的是设备 UUID，
-             * 改名字不影响同步、也不影响任何一条账。
+             *
+             * 用户名放「本机」这一组，即使它现在会跟着快照传到另一台：
+             * 它仍然是「这台手机是谁」的一句话，不是账目配置。
+             * 用户要改的永远是「我这台叫什么」，不会去想「账本里那条设备记录」。
              */
             GroupTitle("本机")
             SettingCard {
@@ -134,10 +137,38 @@ fun SettingsScreen(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 ValueActionRow(
-                    title = "这台手机叫什么",
-                    value = cloud.deviceName.ifBlank { "未命名" },
+                    title = "用户名",
+                    value = userName.ifBlank { "未命名" },
                     onClick = { editingName = true }
                 )
+            }
+
+            Spacer(modifier = Modifier.padding(top = 4.dp))
+
+            /*
+             * 「数据」放在「云同步」前面：疑似重复和导出都是「账本身的事」，
+             * 云同步只是让账在几台手机之间对得上。以前疑似重复挂在云同步里，
+             * 找它得先想到「这跟同步有关」——可用户看到的是「有两条一样的账」。
+             */
+            GroupTitle("数据")
+            SettingCard {
+                ActionRow(
+                    title = "导出 Excel",
+                    subtitle = "按时间段导出，一趟汇总 + 分段明细",
+                    onClick = onOpenExport
+                )
+                // 只在真的有料的时候出现。0 处时留一行「没有重复」只是噪音
+                if (conflictCount > 0) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    ActionRow(
+                        title = "发现 $conflictCount 处疑似重复",
+                        subtitle = "两条日期重叠的账，挑一条留下就好",
+                        onClick = onOpenConflicts,
+                        // 用主色而不是红色：这不是错误，是「有两件事长得一样，你挑一个」，
+                        // 红色会让人以为账出了问题
+                        titleColor = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.padding(top = 4.dp))
@@ -146,24 +177,11 @@ fun SettingsScreen(
             CloudCard(
                 cloud = cloud,
                 syncing = syncing,
-                conflictCount = conflictCount,
                 autoSync = state.autoSync,
                 onAutoSyncChange = viewModel::setAutoSync,
                 onEdit = { editing = true },
-                onSync = viewModel::syncNow,
-                onOpenConflicts = onOpenConflicts
+                onSync = viewModel::syncNow
             )
-
-            Spacer(modifier = Modifier.padding(top = 4.dp))
-
-            GroupTitle("数据")
-            SettingCard {
-                ActionRow(
-                    title = "导出 Excel",
-                    subtitle = "按时间段导出，一趟汇总 + 分段明细",
-                    onClick = onOpenExport
-                )
-            }
 
             Spacer(modifier = Modifier.padding(top = 4.dp))
 
@@ -186,11 +204,11 @@ fun SettingsScreen(
     }
 
     if (editingName) {
-        DeviceNameDialog(
-            initial = cloud.deviceName,
+        UserNameDialog(
+            initial = userName,
             onDismiss = { editingName = false },
             onSave = { name ->
-                viewModel.setDeviceName(name)
+                viewModel.setUserName(name)
                 editingName = false
             }
         )
@@ -219,12 +237,10 @@ fun SettingsScreen(
 private fun CloudCard(
     cloud: CloudSettings,
     syncing: Boolean,
-    conflictCount: Int,
     autoSync: Boolean,
     onAutoSyncChange: (Boolean) -> Unit,
     onEdit: () -> Unit,
-    onSync: () -> Unit,
-    onOpenConflicts: () -> Unit
+    onSync: () -> Unit
 ) {
     SettingCard {
         if (!cloud.config.isConfigured) {
@@ -274,18 +290,6 @@ private fun CloudCard(
         }
 
         // 只在真的有料的时候出现。0 处时留一行「没有重复」只是噪音
-        if (conflictCount > 0) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            ActionRow(
-                title = "发现 $conflictCount 处疑似重复",
-                enabled = !syncing,
-                onClick = onOpenConflicts,
-                // 用主色而不是红色：这不是错误，是「有两件事长得一样，你挑一个」，
-                // 红色会让人以为账出了问题
-                titleColor = MaterialTheme.colorScheme.primary
-            )
-        }
-
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         SwitchRow(
             title = "自动同步",
@@ -421,15 +425,19 @@ private fun CloudConfigDialog(
 }
 
 /**
- * 改这台手机的名字。
+ * 改用户名。
  *
  * 【为什么单独一个弹框，而不是塞进云盘信息里】
- * 名字和坚果云没有关系：它是本机的一句称呼，快照里带的是设备 UUID，
- * 改名字不影响同步，也不会碰任何一条账。混在「云盘信息」里只会让人以为
- * 它跟账号一样是必须填的配置。
+ * 名字和坚果云没有关系：它由人填，只是会跟着快照传出去，
+ * 目的是让另一台手机认得出「这条是谁记的」。混在「云盘信息」里
+ * 只会让人以为它跟账号一样是技术配置。
+ *
+ * 【为什么空名字不许存】
+ * 空名字在冲突卡片上等于没名字，而那张卡片是唯一需要区分「谁记的」的地方。
+ * 想不出叫什么的，就用自动生成的「手机-7F3A」，也比空白强。
  */
 @Composable
-private fun DeviceNameDialog(
+private fun UserNameDialog(
     initial: String,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
@@ -439,29 +447,29 @@ private fun DeviceNameDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text("这台手机叫什么") },
+        title = { Text("用户名") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
-                    label = { Text("名字") },
-                    placeholder = { Text("爸的手机 / 妈的手机") },
+                    onValueChange = { name = it.take(12) },
+                    label = { Text("叫什么") },
+                    placeholder = { Text("爸 / 妈") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "只存在这台手机上，不参与同步。留空就用自动生成的名字；卸载重装后会回到自动生成的名字，到时再填一次就行。",
+                    text = "这个名字会出现在账上，另一台手机也认得出是谁记的。以后改名，以前的账也跟着显示新名字。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         confirmButton = {
-            // 空名也允许保存：存空就回到按手机标识派生的自动名字，
-            // 这是唯一能把「改过的名字」改回去的路，否则用户只能卸载重装
+            // 空名不许存：见上面注释。留空就点取消，什么都不变
             TextButton(
-                onClick = { onSave(name.trim()) }
+                onClick = { onSave(name.trim()) },
+                enabled = name.isNotBlank()
             ) { Text("保存") }
         },
         dismissButton = {

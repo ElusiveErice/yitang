@@ -1,5 +1,6 @@
 package cn.yitang.tripbook.data.sync
 
+import cn.yitang.tripbook.data.repository.UserProfileRepository
 import cn.yitang.tripbook.data.settings.CloudConfigStore
 import cn.yitang.tripbook.data.settings.DeviceStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +38,8 @@ class SyncRepository @Inject constructor(
     private val applier: SyncApplier,
     private val cloudStore: CloudConfigStore,
     private val clock: HybridClock,
-    private val deviceStore: DeviceStore
+    private val deviceStore: DeviceStore,
+    private val userProfile: UserProfileRepository
 ) {
 
     private val json = Json {
@@ -104,6 +106,11 @@ class SyncRepository @Inject constructor(
 
     private suspend fun runOnce(config: CloudConfig): SyncOutcome {
         client.ensureDirectory(config)
+
+        // 拍快照之前先保证库里有一行「本机 + 名字」：
+        // 新装的、刚升级上来的机器如果还没名字，这一趟同步正好把它带上云端，
+        // 另一台手机下次拉下来就认得出「这台是妈」
+        userProfile.ensureSelf()
 
         val remoteFile = client.fetch(config, CloudConfig.SNAPSHOT_FILE)
         val remote = remoteFile?.let { parseSnapshot(it.body) } ?: SyncSnapshot()
@@ -186,8 +193,11 @@ internal fun sameBook(a: SyncSnapshot, b: SyncSnapshot): Boolean {
     val right = b.tombstones.associateBy { it.tableName + "#" + it.uuid }
     if (left != right) return false
     // 「已判过的重复」也要比：漏了它，本机新点的一次「都留着」就永远传不上去
-    return a.ignoredPairs.map { it.uuidA + "#" + it.uuidB }.toSet() ==
+    if (a.ignoredPairs.map { it.uuidA + "#" + it.uuidB }.toSet() !=
         b.ignoredPairs.map { it.uuidA + "#" + it.uuidB }.toSet()
+    ) return false
+    // 名字也要比：改个名字不改账，只比账就会得出「没变化」，改名永远传不出去
+    return a.devices.associateBy { it.deviceId } == b.devices.associateBy { it.deviceId }
 }
 
 sealed interface SyncOutcome {

@@ -43,13 +43,21 @@ import androidx.compose.ui.unit.dp
  *
  * 【为什么错误时清空输入框】
  * 错一次多半是整串粘错了，留着旧的只会让人逐字比对、越改越乱。清空重输更快。
+ *
+ * 【v12：多一个「你叫什么」】
+ * 名字要和激活码一起填的原因不是技术，是「只有这一次机会」：
+ * 这一页一关就再也见不到了（激活标记存在本机），
+ * 让人以后再翻设置去起名，十有八九就那么一直叫「手机-7F3A」了。
+ * 而这个名字会出现在另一台手机的冲突卡片上，父母得认得出是谁记的。
  */
 @Composable
 fun ActivationScreen(
     input: String,
+    name: String,
     error: String?,
     checking: Boolean,
     onInputChange: (String) -> Unit,
+    onNameChange: (String) -> Unit,
     onSubmit: () -> Unit
 ) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -79,6 +87,27 @@ fun ActivationScreen(
             )
 
             Spacer(Modifier.height(36.dp))
+
+            // 名字在前、激活码在后：名字是他自己一眼能答的，先答简单的，
+            // 再去掏那张写着激活码的纸条
+            OutlinedTextField(
+                value = name,
+                onValueChange = onNameChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("你叫什么") },
+                placeholder = { Text("例如：爸、妈") },
+                supportingText = { Text("记的账上会显示这个名字，以后能在设置里改") },
+                singleLine = true,
+                enabled = !checking,
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    imeAction = ImeAction.Next
+                )
+            )
+
+            Spacer(Modifier.height(20.dp))
 
             OutlinedTextField(
                 value = input,
@@ -111,7 +140,7 @@ fun ActivationScreen(
 
             Button(
                 onClick = onSubmit,
-                enabled = !checking && input.isNotBlank(),
+                enabled = !checking && input.isNotBlank() && name.isNotBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),

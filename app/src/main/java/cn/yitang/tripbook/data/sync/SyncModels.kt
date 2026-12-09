@@ -41,11 +41,33 @@ data class SyncSnapshot(
      * 加字段不升 schemaVersion：老版本读到它会忽略（ignoreUnknownKeys），
      * 新版本读到老文件则是空列表——两种组合都安全，只是老版本会多问一次。
      */
-    val ignoredPairs: List<SyncIgnoredPair> = emptyList()
+    val ignoredPairs: List<SyncIgnoredPair> = emptyList(),
+    /**
+     * 各台手机叫什么（v12）。
+     *
+     * 加字段不升 schemaVersion 的老规矩同样适用：老版本读到它忽略，
+     * 新版本读到老文件是空列表——只是冲突界面退化成「另一台手机」。
+     */
+    val devices: List<SyncDevice> = emptyList()
 ) {
     companion object {
         const val SCHEMA_VERSION = 1
     }
+}
+
+/**
+ * 快照里的「这台手机叫什么」。
+ *
+ * 只有三两个字段，却让「这条账是谁记的」从「另一台手机」变成「妈」。
+ * 合并规则和别的表一样：同一个 deviceId 取 `updatedAt` 大的那份。
+ */
+@Serializable
+data class SyncDevice(
+    val deviceId: String,
+    val name: String,
+    val updatedAt: Long = 0L
+) {
+    fun fingerprint(): String = "$name|$updatedAt"
 }
 
 /**

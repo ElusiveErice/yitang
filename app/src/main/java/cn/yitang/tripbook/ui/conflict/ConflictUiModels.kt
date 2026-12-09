@@ -26,7 +26,7 @@ data class ConflictSideUi(
     val profitText: String,
     /** 第一段的 "芜湖 → 长沙"，没填就空串 */
     val routeText: String,
-    /** "这台手机" / "另一台手机" */
+    /** "张三" / "另一台手机" / "老版本记的" */
     val deviceLabel: String,
     /** "12-09 17:41"，让人认出「这是刚记的那条」 */
     val updatedText: String
@@ -43,17 +43,16 @@ private val UPDATED_FORMAT = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 /**
  * 一组冲突 → 界面模型。
  *
- * 这里的「这台手机 / 另一台手机」是唯一的身份翻译点：
- * originDevice 存的是 uuid，界面上永远不出现它。
- * 将来如果有两台以上，这里再改成查设备名表。
+ * 名字已经在 [ConflictRepository.ConflictGroup] 里翻好了，
+ * 这里只负责排版。originDevice 存的是 uuid，界面上永远不出现它。
  */
 fun ConflictRepository.ConflictGroup.toUi(): ConflictGroupUi = ConflictGroupUi(
     key = key,
-    first = first.toSideUi(isMine = firstIsMine),
-    second = second.toSideUi(isMine = secondIsMine)
+    first = first.toSideUi(owner = firstOwner),
+    second = second.toSideUi(owner = secondOwner)
 )
 
-private fun cn.yitang.tripbook.data.local.model.TripWithDetails.toSideUi(isMine: Boolean): ConflictSideUi {
+private fun cn.yitang.tripbook.data.local.model.TripWithDetails.toSideUi(owner: String): ConflictSideUi {
     val ordered = orderedSegments()
     val money = ProfitCalculator.compute(ordered, expenses)
     val head = ordered.firstOrNull()
@@ -72,7 +71,7 @@ private fun cn.yitang.tripbook.data.local.model.TripWithDetails.toSideUi(isMine:
         } else {
             "${head.fromPlace.ifBlank { "—" }} → ${head.toPlace.ifBlank { "—" }}"
         },
-        deviceLabel = if (isMine) "这台手机" else "另一台手机",
+        deviceLabel = owner,
         updatedText = UPDATED_FORMAT.format(
             Instant.ofEpochMilli(trip.updatedAt).atZone(ZoneId.systemDefault())
         )

@@ -145,13 +145,25 @@ object MergeEngine {
             ignoredPairs["$a#$b"] = SyncIgnoredPair(a, b)
         }
 
+        // ---------- 8. 用户名：同一个设备取更新的名字 ----------
+        // 一台设备只有一行，所以「谁赢」就是「这台手机最后一次改名是什么时候」。
+        // 不用并集：名字是单值，两台手机各存一个不同的旧名只留最新的那个
+        val devices = LinkedHashMap<String, SyncDevice>()
+        (local.devices + remote.devices).forEach { incoming ->
+            val kept = devices[incoming.deviceId]
+            devices[incoming.deviceId] =
+                if (kept == null) incoming
+                else pickNewer(kept, incoming, SyncDevice::updatedAt, SyncDevice::fingerprint)
+        }
+
         val merged = SyncSnapshot(
             generatedAt = maxOf(local.generatedAt, remote.generatedAt),
             // 谁上传谁再盖章，这里留空：合并结果不该因为「谁先调用了 merge」而不同
             deviceId = "",
             trips = mergedTrips,
             tombstones = tombstones.values.sortedWith(compareBy({ it.tableName }, { it.uuid })),
-            ignoredPairs = ignoredPairs.values.sortedWith(compareBy({ it.uuidA }, { it.uuidB }))
+            ignoredPairs = ignoredPairs.values.sortedWith(compareBy({ it.uuidA }, { it.uuidB })),
+            devices = devices.values.sortedWith(compareBy { it.deviceId })
         )
 
         return MergeResult(

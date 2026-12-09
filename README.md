@@ -88,6 +88,8 @@ app/src/main/assets/regions.txt   内置地名，每行「省|市|区县」，33
 | `trip_segments` | 分段，`tripId` 外键 + `sortIndex` 排序；`weightTon` 是这一车拉了多少吨（0 = 没填）；`freightReceived` 是这段运费收到没 |
 | `expenses` | 支出流水，挂整趟，`segmentId` 预留按段归属 |
 | `deleted_rows` | 删除墓碑（v10）。只记「哪一条 uuid 在哪一刻被删了」，界面、统计、备份都不读它；同步时用它告诉另一台手机「这条是被人删了，不是漏了」 |
+| `ignored_pairs` | 已判过「这两趟不是重复」（v11），跟着快照走、只增不删 |
+| `devices` | 用户名（v12）。`deviceId` 就是 `trips.originDevice`，一行一台；名字随快照同步，改一行就能让所有旧账的署名跟着变 |
 
 ## 数据结构演进
 
@@ -103,6 +105,8 @@ app/src/main/assets/regions.txt   内置地名，每行「省|市|区县」，33
 | v8 | `trip_segments` 加 `freightReceived`：这段运费收到没 | `MIGRATION_7_8`：一条 `ALTER TABLE ADD COLUMN freightReceived INTEGER NOT NULL DEFAULT 0`，老数据一律算「未收」 |
 | v9 | 删掉 `receivables`、`payments` 两张表（从来没有任何界面写入过） | `MIGRATION_8_9`：两条 `DROP TABLE`（先子表后父表），没有数据要搬 |
 | v10 | 三张账表各加 `uuid`（跨设备身份）和 `originDevice`（哪台手机建的）；`trip_segments` / `expenses` 再加 `updatedAt`（合并时判谁更新的唯一依据）；新增 `deleted_rows` 墓碑表 | `MIGRATION_9_10`：七条 `ALTER TABLE ADD COLUMN` + 用 `hex(randomblob())` 拼 v4 uuid 回填老数据 + 三个唯一索引 + 建墓碑表。全是加列，一张表都没搬 |
+| v11 | 新增 `ignored_pairs`：记下「这一对趟不是重复，以后别再问」 | `MIGRATION_10_11`：建表，无数据要搬 |
+| v12 | 新增 `devices`：用户名（`deviceId` / `name` / `updatedAt`），随快照同步 | `MIGRATION_11_12`：只建表。旧名字在 DataStore 里，SQL 读不到，由 `UserProfileRepository.ensureSelf()` 在下次同步前补进来 |
 
 v2 之后：路线不再存在总单上，改由分段推导；欠款不再按货主汇总，改为按趟查看 + 一个总额。
 
@@ -297,8 +301,8 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 | prod | 无后缀 | 另注册的账号 | `账本` | `yitang-prod` |
 
 ```powershell
-.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha15-test.apk
-.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha15.apk
+.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha16-test.apk
+.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha16.apk
 ```
 
 - `cloud.properties` 按环境分段（`webdav.url` / `webdav.user` / `test.dir` / `test.password` / `prod.user` / `prod.dir` / `prod.password`），仍不进 git；生产密码空着时 `-Penv=prod` 直接构建失败，避免打出一个「装上去就登录失败」的包
@@ -342,6 +346,24 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 这里有一个容易踩的点：`LaunchedEffect` 的 key 只放滚动目标，**不能放 `items`**。放了的话，筛选一改、数据一到就重启协程，滚到一半的动画被掐断，看起来像「滚了一下又弹回去」。
 
 判断标准是纯函数，所以能在 JVM 单测里钉死：`adjustFilterToShow` 调完，`matches()` 必须为 true（`TripFilterFocusTest`）。
+
+### 用户名：为什么名字要跟着快照走（v12）
+
+冲突卡片本来只会说「这台手机 / 另一台手机」。这两句话对家里的两个人毫无信息量——父亲想问的是「这条是不是你记的」，答案是名字，不是「另一台手机」。
+
+**做法：账里只留设备 id，名字单独一张表，跟着快照同步。**
+
+- 表 `devices(deviceId, name, updatedAt)`，deviceId 就是 `trips.originDevice` 里那个匿名 id。
+- 快照多一段 `devices`。合并规则和别的表一样：同一台设备取 `updatedAt` 新的名字。
+- 界面显示时用 `originDevice` 去查这张表；查不到才退到「另一台手机」（老 UUID、或对方还没同步过名字）。**不编名字**。
+
+**为什么不把名字直接抄进每条账**：抄进去，改名就是全表重写——几百趟、几千行，另一台手机还得接受「这些行都变了」，一次改名抖一次同步。查表则相反：改一行，所有旧账的署名当场都变，因为署名本来就是读出来的。这就是「张三改名李四，原来那条显示李四」的实现方式，不是靠批量刷数据。
+
+**这里最容易漏的一处**：`sameBook()`（判断要不要上传）和 `SyncPlan.isEmpty`（判断要不要落库）都必须把 `devices` 算进去。忘了它，改名后账一行没变，就会得出「两边一样、不用传」，名字永远到不了另一台手机——而这个「什么都不做」是不会报错的。`UserNameSyncTest` 专门钉了这一条。
+
+名字上限 12 字：它在卡片上是「名字 + 时间」一行小字，太长会把日期挤掉。
+
+**顺带改了设置页的分组**：`本机 → 数据 → 云同步 → 关于`，疑似重复从「云同步」挪进「数据」。理由很直接——用户看到的是「有两条一样的账」，不是「同步出了状况」。有疑似重复时底栏设置上挂一个红点（`ConflictBadgeViewModel` → `BadgedBox`），设置页没打开也看得见。
 
 ## 代码怎么读（建议顺序）
 
@@ -406,7 +428,7 @@ $env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
 
 > **这个 keystore 丢不得**：丢了以后再也签不出能覆盖安装这个 App 的包，只能卸载重装，手机上已有的账要先用「设置 → 导出备份」导出，装完再导入。请把它和密码单独备份一份。
 
-版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha15` / code 24）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
+版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha16` / code 25）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
 
 Android Studio 打开本目录即可（Studio 自带 JBR，不受系统 JAVA_HOME 影响）。
 

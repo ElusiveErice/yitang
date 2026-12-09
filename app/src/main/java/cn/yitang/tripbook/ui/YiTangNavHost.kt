@@ -9,6 +9,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -18,6 +20,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -113,6 +117,10 @@ object StatsRoute
 fun YiTangNavHost() {
     // navController 存在 Compose 的 remember 里，屏幕旋转、重组都不会丢
     val navController = rememberNavController()
+
+    // 底栏那个红点。放在这一层而不是设置页里：设置页没打开时红点也得在
+    val badgeViewModel: ConflictBadgeViewModel = hiltViewModel()
+    val conflictCount by badgeViewModel.count.collectAsStateWithLifecycle()
 
     // 当前停在哪个页面。底栏要知道「现在亮哪一项」，也要知道「该不该出现」
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -229,10 +237,26 @@ fun YiTangNavHost() {
                     selected = destination?.hasRoute<SettingsRoute>() == true,
                     onClick = { navController.switchTab(SettingsRoute) },
                     icon = {
-                        Icon(
-                            imageVector = Icons.Filled.Settings,
-                            contentDescription = null
-                        )
+                        /*
+                         * 有疑似重复没处理时挂个红点。
+                         *
+                         * 用 BadgedBox 而不是自己画一个圆：它在图标右上角对齐、
+                         * 也处理了「图标本身有留白」的偏移，自己算容易压住齿轮的齿。
+                         * 不给 Badge 传数字——底栏图标很小，两位数就挤出去了，
+                         * 「有几个」这件事进设置页能看到原文。
+                         */
+                        BadgedBox(
+                            badge = {
+                                if (conflictCount > 0) {
+                                    Badge(containerColor = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Settings,
+                                contentDescription = null
+                            )
+                        }
                     },
                     label = { Text("设置") },
                     colors = itemColors

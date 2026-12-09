@@ -873,6 +873,28 @@ val MIGRATION_10_11 = object : Migration(10, 11) {
 }
 
 /**
+ * v12：多一张 devices（用户名）。
+ *
+ * 只有列定义，不搬任何旧数据：旧库里的名字在 DataStore 里（`device_name`），
+ * SQL 这边读不到它。迁移完第一次启动时由 `UserProfileRepository.ensureSelf()`
+ * 把那个名字补进来——**迁移只管结构，搬数据交给知道 DataStore 的那一层**。
+ */
+val MIGRATION_11_12 = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `devices` (
+              `deviceId` TEXT NOT NULL,
+              `name` TEXT NOT NULL,
+              `updatedAt` INTEGER NOT NULL,
+              PRIMARY KEY(`deviceId`)
+            )
+            """.trimIndent()
+        )
+    }
+}
+
+/**
  * 在 SQL 里拼一个 v4 格式的 uuid。
  *
  * 输出形如 `3f2b19c4-8a1d-4e77-9c02-5b6f0d1a2f9e`。

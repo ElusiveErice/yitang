@@ -7,6 +7,7 @@ import cn.yitang.tripbook.data.settings.CloudConfigStore
 import cn.yitang.tripbook.data.settings.CloudSettings
 import cn.yitang.tripbook.data.settings.SettingsStore
 import cn.yitang.tripbook.data.repository.ConflictRepository
+import cn.yitang.tripbook.data.repository.UserProfileRepository
 import cn.yitang.tripbook.data.sync.CloudConfig
 import cn.yitang.tripbook.data.sync.SyncOutcome
 import cn.yitang.tripbook.data.sync.SyncRepository
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -39,6 +41,7 @@ class SettingsViewModel @Inject constructor(
     private val store: SettingsStore,
     private val cloudStore: CloudConfigStore,
     private val sync: SyncRepository,
+    private val profile: UserProfileRepository,
     conflicts: ConflictRepository
 ) : ViewModel() {
 
@@ -76,6 +79,19 @@ class SettingsViewModel @Inject constructor(
     private val _message = MutableStateFlow<UiMessage?>(null)
     val message: StateFlow<UiMessage?> = _message.asStateFlow()
 
+    /**
+     * 本机用户名。
+     *
+     * 从 `devices` 表读（不是 CloudSettings.deviceName）：那张表跟着快照同步，
+     * 另一台手机也认这个名字；而且改名后旧账的署名会一起变，
+     * 因为署名本来就是「查表」得来的，不存在账里。
+     */
+    val userName: StateFlow<String> = profile.myName.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = ""
+    )
+
     fun setDarkMode(enabled: Boolean) {
         viewModelScope.launch { store.setDarkMode(enabled) }
     }
@@ -95,14 +111,22 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
-     * 只改这台手机的名字。
+     * 改用户名。
      *
-     * 和 [saveCloud] 分开：名字是本机的一句称呼，改它不该顺带把云盘配置重写一遍，
+     * 和 [saveCloud] 分开：名字是一句称呼，改它不该顺带把云盘配置重写一遍，
      * 更不该要求用户先去把四个字段填对。
+     *
+     * 【为什么改完顺手同步一次】
+     * 名字要让另一台手机认出来，得先传到云端。等下次自动同步当然也行，
+     * 但用户改完名字往往马上就去另一台看「有没有变」——那时候还没传上去，
+     * 就会以为没生效。这一圈同步不弹框，结果交给设置页那行「上次同步」去说。
      */
-    fun setDeviceName(name: String) {
+    fun setUserName(name: String) {
         viewModelScope.launch {
-            cloudStore.setDeviceName(name)
+            if (!profile.setName(name)) return@launch
+            if (store.settings.first().autoSync) {
+                sync.sync()
+            }
         }
     }
 

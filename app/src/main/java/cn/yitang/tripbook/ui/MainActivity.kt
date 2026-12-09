@@ -119,9 +119,11 @@ class MainActivity : ComponentActivity() {
                     true -> YiTangNavHost()
                     false -> ActivationScreen(
                         input = activationViewModel.input,
+                        name = activationViewModel.name,
                         error = activationViewModel.error,
                         checking = activationViewModel.checking,
                         onInputChange = activationViewModel::onInputChange,
+                        onNameChange = activationViewModel::onNameChange,
                         onSubmit = activationViewModel::submit
                     )
                 }

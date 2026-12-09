@@ -31,21 +31,24 @@ import javax.inject.Singleton
 class ConflictRepository @Inject constructor(
     private val database: AppDatabase,
     private val clock: HybridClock,
-    private val deviceStore: DeviceStore
+    private val deviceStore: DeviceStore,
+    private val userProfile: UserProfileRepository
 ) {
 
     /**
-     * 一对疑似重复，外加「哪一条是这台手机记的」。
+     * 一对疑似重复，外加「哪一条是谁记的」。
      *
-     * 界面要拿它说人话：「这条是你记的 / 这条是另一台手机记的」。
-     * originDevice 只是一个 uuid，用户看不懂，翻译放在这一层做。
+     * 界面要拿它说人话：「这条是张三记的」。
+     * originDevice 只是一个 uuid，用户看不懂，翻成名字放在这一层做——
+     * 名字来自 `devices` 表（随快照同步），查不到才退回「另一台手机」。
      */
     data class ConflictGroup(
         val key: String,
         val first: TripWithDetails,
         val second: TripWithDetails,
-        val firstIsMine: Boolean,
-        val secondIsMine: Boolean
+        /** 已经翻好的名字，可以直接显示 */
+        val firstOwner: String,
+        val secondOwner: String
     )
 
     /**
@@ -54,11 +57,14 @@ class ConflictRepository @Inject constructor(
      */
     fun observe(): Flow<List<ConflictGroup>> = flow {
         val myDevice = deviceStore.deviceId()
+        // 本机名字还没落库时先补一行：否则自己记的那条也会显示成「另一台手机」
+        userProfile.ensureSelf()
         emitAll(
             combine(
                 database.tripDao().observeTrips(),
-                database.tripDao().observeIgnoredPairs()
-            ) { trips, ignored ->
+                database.tripDao().observeIgnoredPairs(),
+                userProfile.observeNames()
+            ) { trips, ignored, names ->
                 val byUuid = trips.associateBy { it.trip.uuid }
                 val candidates = trips.map {
                     ConflictDetector.Candidate(
@@ -77,13 +83,29 @@ class ConflictRepository @Inject constructor(
                         key = pair.key,
                         first = first,
                         second = second,
-                        firstIsMine = first.trip.originDevice == myDevice,
-                        secondIsMine = second.trip.originDevice == myDevice
+                        firstOwner = ownerLabel(first.trip.originDevice, myDevice, names),
+                        secondOwner = ownerLabel(second.trip.originDevice, myDevice, names)
                     )
                 }
             }
         )
     }
+
+    /**
+     * originDevice → 人话。
+     *
+     * 三种情况，顺序不能换：
+     *  1. 本机 —— 用本机现在的名字（改名后立刻跟着变）
+     *  2. 空 / legacy —— v10 之前记的，那时候账里根本没有出处
+     *  3. 别的机器 —— 查名字表；没查到时说「另一台手机」，
+     *     这是「对方还没同步过名字」时的诚实说法，不编一个名字出来
+     */
+    private fun ownerLabel(originDevice: String, myDevice: String, names: Map<String, String>): String =
+        when {
+            originDevice == myDevice -> names[myDevice]?.takeIf { it.isNotBlank() } ?: "我"
+            originDevice.isBlank() || originDevice == ConflictDetector.UNKNOWN_DEVICE -> "老版本记的"
+            else -> names[originDevice]?.takeIf { it.isNotBlank() } ?: "另一台手机"
+        }
 
     /**
      * 「留这条」：把另一条软删除。
