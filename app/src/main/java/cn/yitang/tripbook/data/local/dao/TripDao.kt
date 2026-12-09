@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import androidx.room.Update
 import cn.yitang.tripbook.data.local.entity.DeletedRow
 import cn.yitang.tripbook.data.local.entity.Expense
+import cn.yitang.tripbook.data.local.entity.IgnoredPair
 import cn.yitang.tripbook.data.local.entity.Trip
 import cn.yitang.tripbook.data.local.entity.TripSegment
 import cn.yitang.tripbook.data.local.model.TripWithDetails
@@ -289,6 +290,36 @@ interface TripDao {
 
     @Query("DELETE FROM deleted_rows WHERE uuid = :uuid AND tableName = :tableName")
     suspend fun deleteTombstoneByKey(uuid: String, tableName: String)
+
+    // ---------- 疑似重复（v11） ----------
+
+    /**
+     * 已经判过「不是重复」的趟对。
+     *
+     * 界面上要观察它（判完一对，那个卡片就该消失），同步时要把它整批带走。
+     * 数据量是「人点过多少次都留着」，几十条封顶，不需要分页。
+     */
+    @Query("SELECT * FROM ignored_pairs ORDER BY uuidA, uuidB")
+    fun observeIgnoredPairs(): Flow<List<IgnoredPair>>
+
+    @Query("SELECT * FROM ignored_pairs ORDER BY uuidA, uuidB")
+    suspend fun ignoredPairs(): List<IgnoredPair>
+
+    /** 主键冲突就跳过：同一对判两次（两台手机各点一次）不该报错 */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnoredPair(pair: IgnoredPair)
+
+    /**
+     * 冲突界面「留这条」：把另一条软删除。
+     *
+     * 为什么按 uuid 而不是 id：冲突界面拿到的是两条 TripWithDetails，
+     * 用 uuid 表达「删哪一条」最不容易传错，也不会因为列表刷新拿到过期的 id。
+     *
+     * 和普通删除走同一套语义（deletedAt + updatedAt），所以对面下次同步
+     * 会看到「这条被删了」，而不是「这条丢了又捡回来」。
+     */
+    @Query("UPDATE trips SET deletedAt = :timestamp, updatedAt = :timestamp WHERE uuid = :uuid")
+    suspend fun softDeleteTripByUuid(uuid: String, timestamp: Long)
 
     // ---------- 备份（v20） ----------
 

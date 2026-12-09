@@ -179,7 +179,10 @@ internal fun sameBook(a: SyncSnapshot, b: SyncSnapshot): Boolean {
     if (a.trips.associateBy { it.uuid } != b.trips.associateBy { it.uuid }) return false
     val left = a.tombstones.associateBy { it.tableName + "#" + it.uuid }
     val right = b.tombstones.associateBy { it.tableName + "#" + it.uuid }
-    return left == right
+    if (left != right) return false
+    // 「已判过的重复」也要比：漏了它，本机新点的一次「都留着」就永远传不上去
+    return a.ignoredPairs.map { it.uuidA + "#" + it.uuidB }.toSet() ==
+        b.ignoredPairs.map { it.uuidA + "#" + it.uuidB }.toSet()
 }
 
 sealed interface SyncOutcome {

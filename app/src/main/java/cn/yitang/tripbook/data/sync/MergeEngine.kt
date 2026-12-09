@@ -136,12 +136,22 @@ object MergeEngine {
                 )
             }
 
+        // ---------- 7. 已判过的重复：两边取并集 ----------
+        // 只增不删，所以不需要比时间戳：一台点过「都留着」就是结论，
+        // 另一台不点也得认，否则同一个问题会在两台手机上来回问
+        val ignoredPairs = LinkedHashMap<String, SyncIgnoredPair>()
+        (local.ignoredPairs + remote.ignoredPairs).forEach { incoming ->
+            val (a, b) = normalizePair(incoming.uuidA, incoming.uuidB)
+            ignoredPairs["$a#$b"] = SyncIgnoredPair(a, b)
+        }
+
         val merged = SyncSnapshot(
             generatedAt = maxOf(local.generatedAt, remote.generatedAt),
             // 谁上传谁再盖章，这里留空：合并结果不该因为「谁先调用了 merge」而不同
             deviceId = "",
             trips = mergedTrips,
-            tombstones = tombstones.values.sortedWith(compareBy({ it.tableName }, { it.uuid }))
+            tombstones = tombstones.values.sortedWith(compareBy({ it.tableName }, { it.uuid })),
+            ignoredPairs = ignoredPairs.values.sortedWith(compareBy({ it.uuidA }, { it.uuidB }))
         )
 
         return MergeResult(
@@ -175,6 +185,10 @@ object MergeEngine {
     }
 
     private fun key(tableName: String, uuid: String) = "$tableName#$uuid"
+
+    /** 见 [SyncIgnoredPair]：进来时可能是反的，合并结果里必须统一方向 */
+    private fun normalizePair(one: String, other: String): Pair<String, String> =
+        if (one <= other) one to other else other to one
 
     // 这两个常量来自实体，但合并引擎要能在纯 JVM 单测里跑，所以不直接引 Room 的类
     private const val DELETED_TABLE_SEGMENTS = "trip_segments"

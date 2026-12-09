@@ -17,6 +17,13 @@
   为什么不用坐标：软键盘一弹，Compose 弹框会整体上移，按旧坐标点必然错格。
   这个脚本每次都重新 dump 一次布局，拿到控件真实边界再点。
 
+  【为什么要往上找可点击的祖先】
+  Compose 里 clickable 挂在按钮外层节点上，里面的 Text 自己不是 clickable。
+  同一段文字又常常同时出现在按钮和说明文字里（说明里会写「点『都留着』」），
+  只按「自己有 clickable 属性」筛，会筛空，然后退回按子串取第一个——
+  正好取到那段说明，点了没反应，还以为是功能坏了。
+  所以：文字命中之后，往上找最近的可点击祖先，点它的中心。
+
   -Serial 必填，避免打错设备（真机 vs emulator-5554）。
 #>
 [CmdletBinding()]
@@ -48,36 +55,65 @@ function Invoke-Adb {
 function Get-LayoutXml {
   # uiautomator 偶尔报 "could not get idle state"，重试几次
   for ($try = 1; $try -le 3; $try++) {
-    $r = Invoke-Adb -AdbArgs @('shell', 'uiautomator', 'dump', $remote)
+    $r = Invoke-Adb @('shell', 'uiautomator', 'dump', $remote)
     if ($r -match 'dumped to') { break }
     if ($try -eq 3) { throw "uiautomator dump 失败：$r" }
     Start-Sleep -Milliseconds 800
   }
-  Invoke-Adb -AdbArgs @('pull', $remote, $local) | Out-Null
+  Invoke-Adb @('pull', $remote, $local) | Out-Null
   if (-not (Test-Path $local)) { throw "拉取布局文件失败：$local" }
   return (Get-Content -LiteralPath $local -Raw -Encoding UTF8)
+}
+
+function Get-Bounds {
+  param([string]$Raw)
+  $m = [regex]::Match($Raw, '\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]')
+  if (-not $m.Success) { return $null }
+  $x1 = [int]$m.Groups[1].Value; $y1 = [int]$m.Groups[2].Value
+  $x2 = [int]$m.Groups[3].Value; $y2 = [int]$m.Groups[4].Value
+  if ($x2 -le $x1 -or $y2 -le $y1) { return $null }
+  return [pscustomobject]@{
+    Raw = "[$x1,$y1][$x2,$y2]"
+    CX = [int](($x1 + $x2) / 2)
+    CY = [int](($y1 + $y2) / 2)
+    W = $x2 - $x1
+    H = $y2 - $y1
+  }
 }
 
 function Get-Nodes {
   param([string]$Xml)
   $list = New-Object System.Collections.Generic.List[object]
-  foreach ($m in [regex]::Matches($Xml, '<node\b[^>]*>')) {
-    $tag = $m.Value
-    $t = [System.Net.WebUtility]::HtmlDecode(([regex]::Match($tag, '\btext="([^"]*)"').Groups[1].Value))
-    $d = [System.Net.WebUtility]::HtmlDecode(([regex]::Match($tag, '\bcontent-desc="([^"]*)"').Groups[1].Value))
-    $b = [regex]::Match($tag, '\bbounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"')
-    if (-not $b.Success) { continue }
-    $x1 = [int]$b.Groups[1].Value; $y1 = [int]$b.Groups[2].Value
-    $x2 = [int]$b.Groups[3].Value; $y2 = [int]$b.Groups[4].Value
-    if ($x2 -le $x1 -or $y2 -le $y1) { continue }
+  $doc = New-Object System.Xml.XmlDocument
+  $doc.LoadXml($Xml)
+
+  foreach ($n in $doc.SelectNodes('//node')) {
+    $t = [System.Net.WebUtility]::HtmlDecode($n.GetAttribute('text'))
+    $d = [System.Net.WebUtility]::HtmlDecode($n.GetAttribute('content-desc'))
+    $own = Get-Bounds $n.GetAttribute('bounds')
+    if (-not $own) { continue }
+
+    # 往上找最近的可点击祖先；找不到就用自己（比如整块可点的卡片，文字就是入口）
+    $anc = $n
+    $hit = $null
+    while ($anc -and $anc.NodeType -eq 'Element') {
+      if ($anc.GetAttribute('clickable') -eq 'true') {
+        $hit = Get-Bounds $anc.GetAttribute('bounds')
+        if ($hit) { break }
+      }
+      $anc = $anc.ParentNode
+    }
+
     $list.Add([pscustomobject]@{
         Text = $t
         Desc = $d
-        Bounds = "[$x1,$y1][$x2,$y2]"
-        CX = [int](($x1 + $x2) / 2)
-        CY = [int](($y1 + $y2) / 2)
-        W = $x2 - $x1
-        H = $y2 - $y1
+        Bounds = $own.Raw
+        CX = $own.CX
+        CY = $own.CY
+        # 真正要点的位置：有可点击祖先就点祖先的中心，否则点自己
+        TapX = if ($hit) { $hit.CX } else { $own.CX }
+        TapY = if ($hit) { $hit.CY } else { $own.CY }
+        Clickable = [bool]$hit
       })
   }
   return $list
@@ -86,11 +122,10 @@ function Get-Nodes {
 function Select-Nodes {
   param($Nodes, [string]$Pattern, [switch]$ExactMatch)
   if (-not $Pattern) { return $Nodes }
-  $hit = $Nodes | Where-Object {
-    ($ExactMatch -and ($_.Text -eq $Pattern -or $_.Desc -eq $Pattern)) -or
-    (-not $ExactMatch -and (($_.Text -and $_.Text -match $Pattern) -or ($_.Desc -and $_.Desc -match $Pattern)))
-  }
-  return @($hit)
+  return @($Nodes | Where-Object {
+      if ($ExactMatch) { $_.Text -eq $Pattern -or $_.Desc -eq $Pattern }
+      else { ($_.Text -and $_.Text -match $Pattern) -or ($_.Desc -and $_.Desc -match $Pattern) }
+    })
 }
 
 function Show-Nodes {
@@ -99,7 +134,10 @@ function Show-Nodes {
   if ($arr.Count -eq 0) { Write-Output '（没有匹配的控件）'; return }
   $i = 0
   $rows = foreach ($n in $arr) {
-    [pscustomobject]@{ '#' = $i; Text = $n.Text; Desc = $n.Desc; Bounds = $n.Bounds; CX = $n.CX; CY = $n.CY }
+    [pscustomobject]@{
+      '#' = $i; Text = $n.Text; Desc = $n.Desc; Bounds = $n.Bounds
+      TapX = $n.TapX; TapY = $n.TapY; Clickable = $n.Clickable
+    }
     $i++
   }
   $rows | Format-Table -AutoSize | Out-String -Width 200
@@ -125,19 +163,29 @@ if ($Dump -or -not $Text) {
 if ($matches.Count -eq 0) {
   throw "界面上找不到「$Text」（等了 $WaitSec 秒）。可加 -Dump 看当前有哪些控件。"
 }
+
+# 文字命中的地方可能一大半是说明文字（「点『都留着』」里的那一句）。
+# 有能点的就只在能点的里面挑，挑不到才退回全部——这时点了也是白点，但至少不会点错位置
+$actionable = @($matches | Where-Object { $_.Clickable })
+if ($actionable.Count -gt 0) {
+  if ($actionable.Count -lt $matches.Count) {
+    Write-Output ("「{0}」命中 {1} 处，其中 {2} 处可点，只在可点的里面选" -f $Text, $matches.Count, $actionable.Count)
+  }
+  $matches = $actionable
+} else {
+  Write-Output ("注意：「{0}」命中了 {1} 处，但没有一处能点" -f $Text, $matches.Count)
+}
+
 if ($Index -ge $matches.Count) {
   throw "「$Text」只匹配到 $($matches.Count) 个，取不到第 $Index 个（从 0 开始）。"
 }
 
 $target = @($matches)[$Index]
-Write-Output ("点击「{0}」于 ({1},{2})  bounds={3}" -f ($target.Text + $target.Desc), $target.CX, $target.CY, $target.Bounds)
-Invoke-Adb -AdbArgs @('shell', 'input', 'tap', "$($target.CX)", "$($target.CY)") | Out-Null
+Write-Output ("点击「{0}」于 ({1},{2})  bounds={3}" -f ($target.Text + $target.Desc), $target.TapX, $target.TapY, $target.Bounds)
+Invoke-Adb @('shell', 'input', 'tap', "$($target.TapX)", "$($target.TapY)") | Out-Null
 
 if ($TypeText) {
   Start-Sleep -Milliseconds 500
-  Invoke-Adb -AdbArgs @('shell', 'input', 'text', $TypeText) | Out-Null
+  Invoke-Adb @('shell', 'input', 'text', $TypeText) | Out-Null
   Write-Output "已输入：$TypeText"
 }
-
-
-

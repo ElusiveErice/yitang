@@ -6,6 +6,7 @@ import cn.yitang.tripbook.data.settings.AppSettings
 import cn.yitang.tripbook.data.settings.CloudConfigStore
 import cn.yitang.tripbook.data.settings.CloudSettings
 import cn.yitang.tripbook.data.settings.SettingsStore
+import cn.yitang.tripbook.data.repository.ConflictRepository
 import cn.yitang.tripbook.data.sync.CloudConfig
 import cn.yitang.tripbook.data.sync.SyncOutcome
 import cn.yitang.tripbook.data.sync.SyncRepository
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -36,7 +38,8 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     private val store: SettingsStore,
     private val cloudStore: CloudConfigStore,
-    private val sync: SyncRepository
+    private val sync: SyncRepository,
+    conflicts: ConflictRepository
 ) : ViewModel() {
 
     val state: StateFlow<AppSettings> = store.settings.stateIn(
@@ -54,6 +57,21 @@ class SettingsViewModel @Inject constructor(
     )
 
     val syncing: StateFlow<Boolean> = sync.running
+
+    /**
+     * 有几对疑似重复没处理。
+     *
+     * 只取数量：设置页只要一句「发现 2 处疑似重复」，点进去才看细节。
+     * 这里不缓存、不手动刷新——冲突是从库里的趟算出来的，
+     * 同步拉下来两条、用户删掉一条，数量自己会变。
+     */
+    val conflictCount: StateFlow<Int> = conflicts.observe()
+        .map { it.size }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = 0
+        )
 
     private val _message = MutableStateFlow<UiMessage?>(null)
     val message: StateFlow<UiMessage?> = _message.asStateFlow()

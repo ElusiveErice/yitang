@@ -34,12 +34,31 @@ data class SyncSnapshot(
     /** 哪台手机拍的这张快照，只用于排查 */
     val deviceId: String = "",
     val trips: List<SyncTrip> = emptyList(),
-    val tombstones: List<SyncTombstone> = emptyList()
+    val tombstones: List<SyncTombstone> = emptyList(),
+    /**
+     * 已经判过「不是重复」的趟对（v11）。
+     *
+     * 加字段不升 schemaVersion：老版本读到它会忽略（ignoreUnknownKeys），
+     * 新版本读到老文件则是空列表——两种组合都安全，只是老版本会多问一次。
+     */
+    val ignoredPairs: List<SyncIgnoredPair> = emptyList()
 ) {
     companion object {
         const val SCHEMA_VERSION = 1
     }
 }
+
+/**
+ * 快照里的「这一对不是重复」。
+ *
+ * uuidA 一定是字典序小的那个：合并是两边取并集，
+ * 不排好序的话同一对会在两台手机上各存一个方向，永远合不到一起。
+ */
+@Serializable
+data class SyncIgnoredPair(
+    val uuidA: String,
+    val uuidB: String
+)
 
 @Serializable
 data class SyncTrip(

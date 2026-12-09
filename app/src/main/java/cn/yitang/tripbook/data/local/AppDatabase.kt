@@ -7,6 +7,7 @@ import androidx.room.migration.Migration
 import cn.yitang.tripbook.data.local.dao.TripDao
 import cn.yitang.tripbook.data.local.entity.DeletedRow
 import cn.yitang.tripbook.data.local.entity.Expense
+import cn.yitang.tripbook.data.local.entity.IgnoredPair
 import cn.yitang.tripbook.data.local.entity.Trip
 import cn.yitang.tripbook.data.local.entity.TripSegment
 
@@ -27,15 +28,20 @@ import cn.yitang.tripbook.data.local.entity.TripSegment
  * deleted_rows 是删除墓碑，只回答「这一条 uuid 什么时候被删的」。
  * 界面上没有任何入口能看到它，备份也不导出它——它存在的唯一理由是让另一台手机知道
  * 「这条不是我这边漏了，是被人删了」。
+ *
+ * 【v11 又多了 ignored_pairs】
+ * 同样是同步的辅助表：「这一对趟不是重复的，以后别再问」。
+ * 它和墓碑一样跟着快照走、只增不删，理由见实体注释。
  */
 @Database(
     entities = [
         Trip::class,
         TripSegment::class,
         Expense::class,
-        DeletedRow::class
+        DeletedRow::class,
+        IgnoredPair::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -60,7 +66,8 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_6_7,
                 MIGRATION_7_8,
                 MIGRATION_8_9,
-                MIGRATION_9_10
+                MIGRATION_9_10,
+                MIGRATION_10_11
             )
     }
 }

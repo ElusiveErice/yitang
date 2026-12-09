@@ -5,6 +5,7 @@ import cn.yitang.tripbook.data.local.AppDatabase
 import cn.yitang.tripbook.data.local.entity.DeletedRow
 import cn.yitang.tripbook.data.local.entity.Expense
 import cn.yitang.tripbook.data.local.entity.ExpenseCategory
+import cn.yitang.tripbook.data.local.entity.IgnoredPair
 import cn.yitang.tripbook.data.local.entity.Trip
 import cn.yitang.tripbook.data.local.entity.TripSegment
 import java.time.LocalDate
@@ -84,6 +85,16 @@ class SyncApplier @Inject constructor(
                         originDevice = it.originDevice
                     )
                 )
+            }
+
+            // ---------- 写「已判过的重复」 ----------
+            // onConflict = IGNORE：两台手机先后点了同一个结论时不该报错。
+            // createdAt 只写本机时间、不进快照，就是为了不参与合并——
+            // 一旦它也参与比对，两边各存一个不同时间，这一行会被反复覆盖、每次同步都「有变化」
+            val now = System.currentTimeMillis()
+            plan.ignoredPairsToAdd.forEach {
+                val (a, b) = IgnoredPair.ordered(it.uuidA, it.uuidB)
+                dao.insertIgnoredPair(IgnoredPair(uuidA = a, uuidB = b, createdAt = now))
             }
         }
         return plan.changeCount

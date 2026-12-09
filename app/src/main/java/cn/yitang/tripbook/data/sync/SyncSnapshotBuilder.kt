@@ -38,7 +38,10 @@ class SyncSnapshotBuilder @Inject constructor(
             generatedAt = generatedAt,
             deviceId = deviceId,
             trips = trips,
-            tombstones = tombstones
+            tombstones = tombstones,
+            // 已判过的「不是重复」也要带出去：它在另一台手机上能让同一张卡片不再出现。
+            // DAO 已按主键排序，拍两次顺序一致，「有没有变化」才比得出来
+            ignoredPairs = dao.ignoredPairs().map { SyncIgnoredPair(it.uuidA, it.uuidB) }
         )
     }
 }

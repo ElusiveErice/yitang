@@ -57,6 +57,12 @@ object SyncDiff {
         // 合并结果里没有说明这条墓碑被撤了（对面在删除之后又改过那一行，删除作废）
         val tombstonesToDelete = localTombstones.values.filter { it.key() !in mergedTombstones }
 
+        // ---------- 已判过的重复 ----------
+        // 只可能「多」，不可能「少」：合并是并集，本机有的对面没有也照样留着。
+        // 所以这里只需要算要补插哪些，没有要删的
+        val localPairs = local.ignoredPairs.mapTo(HashSet()) { it.key() }
+        val ignoredPairsToAdd = merged.ignoredPairs.filter { it.key() !in localPairs }
+
         return SyncPlan(
             tripsToUpsert = tripsToUpsert,
             tripsToDelete = tripsToDelete,
@@ -65,7 +71,8 @@ object SyncDiff {
             expensesToUpsert = expensesToUpsert,
             expensesToDelete = expensesToDelete,
             tombstonesToUpsert = tombstonesToUpsert,
-            tombstonesToDelete = tombstonesToDelete
+            tombstonesToDelete = tombstonesToDelete,
+            ignoredPairsToAdd = ignoredPairsToAdd
         )
     }
 
@@ -73,6 +80,8 @@ object SyncDiff {
     private fun SyncTrip.header(): SyncTrip = copy(segments = emptyList(), expenses = emptyList())
 
     private fun SyncTombstone.key(): String = "$tableName#$uuid"
+
+    private fun SyncIgnoredPair.key(): String = "$uuidA#$uuidB"
 }
 
 /**
@@ -89,20 +98,24 @@ data class SyncPlan(
     val expensesToUpsert: List<SyncExpenseRef>,
     val expensesToDelete: List<String>,
     val tombstonesToUpsert: List<SyncTombstone>,
-    val tombstonesToDelete: List<SyncTombstone>
+    val tombstonesToDelete: List<SyncTombstone>,
+    /** 要补插的「这一对不是重复」，见 [SyncIgnoredPair] */
+    val ignoredPairsToAdd: List<SyncIgnoredPair> = emptyList()
 ) {
     /** 什么都没变——这时连上传都该跳过，云端那份就是最新的 */
     val isEmpty: Boolean
         get() = tripsToUpsert.isEmpty() && tripsToDelete.isEmpty() &&
             segmentsToUpsert.isEmpty() && segmentsToDelete.isEmpty() &&
             expensesToUpsert.isEmpty() && expensesToDelete.isEmpty() &&
-            tombstonesToUpsert.isEmpty() && tombstonesToDelete.isEmpty()
+            tombstonesToUpsert.isEmpty() && tombstonesToDelete.isEmpty() &&
+            ignoredPairsToAdd.isEmpty()
 
     val changeCount: Int
         get() = tripsToUpsert.size + tripsToDelete.size +
             segmentsToUpsert.size + segmentsToDelete.size +
             expensesToUpsert.size + expensesToDelete.size +
-            tombstonesToUpsert.size + tombstonesToDelete.size
+            tombstonesToUpsert.size + tombstonesToDelete.size +
+            ignoredPairsToAdd.size
 }
 
 /** 要写进库的一段路，外加它挂在哪一趟上——入库时要靠这个父 uuid 找本机的 tripId */

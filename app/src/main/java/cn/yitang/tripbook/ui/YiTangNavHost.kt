@@ -23,6 +23,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import cn.yitang.tripbook.ui.conflict.ConflictScreen
 import cn.yitang.tripbook.ui.settings.SettingsScreen
 import cn.yitang.tripbook.ui.stats.StatsScreen
 import cn.yitang.tripbook.ui.trip.TripDetailScreen
@@ -82,6 +83,15 @@ data class TripDetailRoute(val tripId: Long, val isNew: Boolean = false)
 @Serializable
 object SettingsRoute
 
+/**
+ * 疑似重复：从设置页压栈进来的子页面，不是底栏 tab。
+ *
+ * 不占 tab 的理由：它不是日常要看的账，是「同步之后偶尔需要挑一次」的收尾动作。
+ * 占一格底栏，等于每次打开 App 都提醒一遍「这里可能有事」。
+ */
+@Serializable
+object ConflictRoute
+
 /** 统计页：底栏中间那一格 */
 @Serializable
 object StatsRoute
@@ -130,7 +140,11 @@ fun YiTangNavHost() {
             }
 
             composable<SettingsRoute> {
-                SettingsScreen()
+                SettingsScreen(onOpenConflicts = { navController.navigate(ConflictRoute) })
+            }
+
+            composable<ConflictRoute> {
+                ConflictScreen(onBack = { navController.popBackStack() })
             }
 
             composable<StatsRoute> {

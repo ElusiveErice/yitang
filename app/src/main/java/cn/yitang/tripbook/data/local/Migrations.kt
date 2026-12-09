@@ -842,6 +842,37 @@ val MIGRATION_9_10 = object : Migration(9, 10) {
 }
 
 /**
+ * 数据库 v10 → v11：加一张 ignored_pairs。
+ *
+ * 【为什么不是给 trips 加一列】
+ * 「别再问这一对」是个成对的事实，不是每趟自己的属性：
+ * A 和 B 不重复，不代表 A 和 C 不重复。放成列，同一趟就只存得下一个结论。
+ *
+ * 【为什么主键是 (uuidA, uuidB) 而不是自增 id】
+ * 这张表要跟着快照在两台手机之间走，自增 id 在对面是另一行。
+ * 两个 uuid 排好序当复合主键，同一对无论谁先写进来都只有一行，
+ * 合并时「并集」直接靠主键冲突解决（INSERT OR IGNORE）。
+ *
+ * 【只加表，不动老数据】
+ * 没有回填——升级前不存在任何「已判过的一对」，
+ * 空表就是正确状态。
+ */
+val MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `ignored_pairs` (
+              `uuidA` TEXT NOT NULL,
+              `uuidB` TEXT NOT NULL,
+              `createdAt` INTEGER NOT NULL,
+              PRIMARY KEY(`uuidA`, `uuidB`)
+            )
+            """.trimIndent()
+        )
+    }
+}
+
+/**
  * 在 SQL 里拼一个 v4 格式的 uuid。
  *
  * 输出形如 `3f2b19c4-8a1d-4e77-9c02-5b6f0d1a2f9e`。

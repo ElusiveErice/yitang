@@ -69,12 +69,15 @@ import java.time.format.DateTimeFormatter
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    // 疑似重复页是压栈进去的子页面（不是底栏 tab），导航回调从外面传进来
+    onOpenConflicts: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val cloud by viewModel.cloud.collectAsStateWithLifecycle()
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val conflictCount by viewModel.conflictCount.collectAsStateWithLifecycle()
     // 没选过就是跟随系统，开关显示的状态得和实际画出来的一致
     val darkChecked = state.darkMode ?: isSystemInDarkTheme()
 
@@ -124,8 +127,10 @@ fun SettingsScreen(
             CloudCard(
                 cloud = cloud,
                 syncing = syncing,
+                conflictCount = conflictCount,
                 onEdit = { editing = true },
-                onSync = viewModel::syncNow
+                onSync = viewModel::syncNow,
+                onOpenConflicts = onOpenConflicts
             )
 
             Spacer(modifier = Modifier.padding(top = 4.dp))
@@ -171,8 +176,10 @@ fun SettingsScreen(
 private fun CloudCard(
     cloud: CloudSettings,
     syncing: Boolean,
+    conflictCount: Int,
     onEdit: () -> Unit,
-    onSync: () -> Unit
+    onSync: () -> Unit,
+    onOpenConflicts: () -> Unit
 ) {
     SettingCard {
         if (!cloud.config.isConfigured) {
@@ -211,6 +218,19 @@ private fun CloudCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+            )
+        }
+
+        // 只在真的有料的时候出现。0 处时留一行「没有重复」只是噪音
+        if (conflictCount > 0) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            ActionRow(
+                title = "发现 $conflictCount 处疑似重复",
+                enabled = !syncing,
+                onClick = onOpenConflicts,
+                // 用主色而不是红色：这不是错误，是「有两件事长得一样，你挑一个」，
+                // 红色会让人以为账出了问题
+                titleColor = MaterialTheme.colorScheme.primary
             )
         }
 
@@ -405,7 +425,8 @@ private fun SwitchRow(
 private fun ActionRow(
     title: String,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    titleColor: Color? = null
 ) {
     Row(
         modifier = Modifier
@@ -418,10 +439,10 @@ private fun ActionRow(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
             // 正在同步时整行变淡，用户能看出「点了但先等着」
-            color = if (enabled) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
+            color = when {
+                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                titleColor != null -> titleColor
+                else -> MaterialTheme.colorScheme.onSurface
             }
         )
         Spacer(modifier = Modifier.weight(1f))
