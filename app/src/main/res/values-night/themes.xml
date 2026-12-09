@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      夜间变体：跟随系统深色时的冷启动第一帧。
+      windowLightStatusBar = false 表示「深色背景，用浅色图标」——
+      这一句不加，深底上就是一排看不见的黑字（时间、电量、信号）。
+    -->
+    <style name="Theme.YiTang" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/page_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

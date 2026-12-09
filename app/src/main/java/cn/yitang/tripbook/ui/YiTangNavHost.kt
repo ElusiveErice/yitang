@@ -1,5 +1,8 @@
 package cn.yitang.tripbook.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
@@ -128,7 +131,21 @@ fun YiTangNavHost() {
         NavHost(
             navController = navController,
             startDestination = TripListRoute,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
+            /*
+             * 页面过渡。
+             *
+             * 【为什么要显式写这两个】
+             * Navigation 默认是 700ms 的交叉淡入淡出。700ms 里新旧两页都是半透明，
+             * 底下的窗口底色透上来，视觉上就是「切页先闪一下」；两页的文字还会叠在一起。
+             * 缩短到 180ms 后，切换变干脆，看不出重叠。
+             * 只做淡入淡出、不加位移：底栏切 tab 时左右滑会暗示「有方向」，
+             * 但这三个 tab 是平级的，滑动反而误导。
+             */
+            enterTransition = { fadeIn(tween(180)) },
+            exitTransition = { fadeOut(tween(120)) },
+            popEnterTransition = { fadeIn(tween(180)) },
+            popExitTransition = { fadeOut(tween(120)) }
         ) {
             composable<TripListRoute> {
                 TripListScreen(

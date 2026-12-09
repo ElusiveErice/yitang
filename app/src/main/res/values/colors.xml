@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      窗口底色。
+      必须和 Compose 里 PageBackground / DarkBackground 保持一致：
+      换页时 Compose 的过渡会让新旧两页都短暂半透明，露出来的就是这块窗口底色。
+      以前这里是硬编码的 @android:color/white，暗色模式下换页就闪一帧白屏。
+      这个值变了，记得同步改 ui/theme/Color.kt。
+    -->
+    <color name="page_background">#F5F7FA</color>
+</resources>

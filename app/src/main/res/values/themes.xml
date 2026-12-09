@@ -1,10 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!--
+      窗饰主题只负责「还没画出第一帧 Compose」的那一瞬间：冷启动、进程重建。
+      日常运行时窗口底色和系统栏图标由 MainActivity 里那段 SideEffect 动态设置，
+      因为 App 可以手动切夜间模式（系统仍是浅色），光靠资源限定符跟不上。
+
+      windowLightStatusBar = true 表示「浅色背景，用深色图标」。
+      变暗之后必须为 false，否则深底上摆一排黑图标，看不见。
+    -->
     <style name="Theme.YiTang" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@android:color/white</item>
-        <item name="android:statusBarColor">@android:color/white</item>
+        <item name="android:windowBackground">@color/page_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">@android:color/white</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

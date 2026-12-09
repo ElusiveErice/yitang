@@ -297,8 +297,8 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 | prod | 无后缀 | 另注册的账号 | `账本` | `yitang-prod` |
 
 ```powershell
-.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha13-test.apk
-.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha13.apk
+.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha14-test.apk
+.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha14.apk
 ```
 
 - `cloud.properties` 按环境分段（`webdav.url` / `webdav.user` / `test.dir` / `test.password` / `prod.user` / `prod.dir` / `prod.password`），仍不进 git；生产密码空着时 `-Penv=prod` 直接构建失败，避免打出一个「装上去就登录失败」的包
@@ -321,6 +321,13 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 - 门在 `MainActivity` 外层，不是导航图里的一个路由：放导航图里，深链和返回栈能绕过去，底栏也还会画出来
 
 它挡的是「拿到 APK、不知道激活码、也不会技术」的人。会改包的人能删掉校验，会 WebDAV 的人能从 APK 里取出账号密码直接读写——这一点写在 `ActivationStore` 的注释里，别高估这道门。
+
+### 夜间模式：系统栏图标与窗口底色
+
+夜间模式下有两处东西不归 Compose 管，得单独处理：
+
+- **状态栏 / 导航栏图标的亮暗**。`enableEdgeToEdge()` 只负责把栏设成透明，图标颜色默认跟系统深浅走。而 App 里可以手动切夜间（系统仍是浅色），所以 `MainActivity` 里用 `SideEffect` 按「App 实际在用的主题」再设一次 `isAppearanceLightStatusBars`。`themes.xml` 只管冷启动第一帧，补了 `values-night` 一套。
+- **窗口底色**。换页时 Compose 的过渡会让新旧两页同时半透明，露出来的是 `windowBackground`。它一度硬编码成白色，深色下切页就闪白。现在改成和页面底色一致的 `@color/page_background`（亮 / 暗两套资源），运行时也同步成当前主题的底色。NavHost 的过渡顺带从默认 700ms 缩到 180ms，避免两页文字长时间叠在一起。
 
 ## 代码怎么读（建议顺序）
 
@@ -385,7 +392,7 @@ $env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
 
 > **这个 keystore 丢不得**：丢了以后再也签不出能覆盖安装这个 App 的包，只能卸载重装，手机上已有的账要先用「设置 → 导出备份」导出，装完再导入。请把它和密码单独备份一份。
 
-版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha13` / code 22）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
+版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha14` / code 23）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
 
 Android Studio 打开本目录即可（Studio 自带 JBR，不受系统 JAVA_HOME 影响）。
 

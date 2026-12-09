@@ -1,5 +1,7 @@
 package cn.yitang.tripbook.ui
 
+import android.app.Activity
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,13 +11,19 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.yitang.tripbook.data.sync.AutoSyncManager
 import cn.yitang.tripbook.ui.activation.ActivationScreen
 import cn.yitang.tripbook.ui.activation.ActivationViewModel
 import cn.yitang.tripbook.ui.settings.SettingsViewModel
+import cn.yitang.tripbook.ui.theme.DarkBackground
+import cn.yitang.tripbook.ui.theme.PageBackground
 import cn.yitang.tripbook.ui.theme.YiTangTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -57,6 +65,37 @@ class MainActivity : ComponentActivity() {
             val settings by settingsViewModel.state.collectAsStateWithLifecycle()
             val activated by activationViewModel.activated.collectAsStateWithLifecycle()
 
+            // 实际用哪套主题：没选过（null）就跟随系统
+            val dark = settings.darkMode ?: isSystemInDarkTheme()
+
+            val view = LocalView.current
+
+            /*
+             * 系统栏图标颜色和窗口底色，都必须跟着「App 正在用的主题」，
+             * 而不是「系统的深浅色」。
+             *
+             * 【为什么光靠 themes.xml 不够】
+             * 资源限定符只认系统的夜间模式。而这里可以手动切夜间（系统仍是浅色），
+             * 那种情况下 themes.xml 给的仍是浅色那一套：深色页面顶上摆一排黑色时间电量，
+             * 看不清。所以运行时要再覆盖一次。enableEdgeToEdge 已经把栏设成透明了，
+             * 这里只需要改图标亮暗和窗口底色。
+             *
+             * 【窗口底色为什么也要改】
+             * 换页时 Compose 的过渡会让新旧两页都短暂半透明，露出窗口底色。
+             * 底色是白的时候，暗色模式切页面就闪一帧白屏。改成当前主题的底色后，
+             * 过渡是「深色到深色」，看不见。
+             */
+            SideEffect {
+                val window = (view.context as? Activity)?.window ?: return@SideEffect
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+                window.setBackgroundDrawable(
+                    ColorDrawable((if (dark) DarkBackground else PageBackground).toArgb())
+                )
+            }
+
             /*
              * 刚激活完要立刻拉一次。
              *
@@ -70,8 +109,7 @@ class MainActivity : ComponentActivity() {
             }
 
             YiTangTheme(
-                // 没选过（null）就跟随系统
-                darkTheme = settings.darkMode ?: isSystemInDarkTheme(),
+                darkTheme = dark,
                 largeText = settings.largeText
             ) {
                 when (activated) {
