@@ -1,8 +1,6 @@
 package cn.yitang.tripbook.ui.settings
 
 import android.content.Context
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -12,9 +10,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -26,6 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -34,21 +35,36 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.time.LocalDate
+import cn.yitang.tripbook.data.settings.CloudSettings
+import cn.yitang.tripbook.data.sync.CloudConfig
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * 设置页。
  *
  * 【只放会被人按的东西】
- * 外观（夜间 / 大字）、备份（导出 / 导入）、版本。
+ * 外观（夜间 / 大字）、云同步（配置 + 立即同步）、版本。
  * 界面上任何一个按了没反应的地方，用户都会当成 bug，所以没做的功能连入口都不留。
+ *
+ * 【备份导出 / 导入为什么删了】
+ * 2.0 起云端那份就是主副本：两台手机各自拉、各自合，不需要再导出一份 JSON 传来传去。
+ * 真正的兜底变成「登录坚果云网页端，历史版本自己挑一份」——那件事用浏览器做更靠谱，
+ * 也让 App 里少一条「导错了会覆盖账本」的危险路径。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,26 +72,13 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val cloud by viewModel.cloud.collectAsStateWithLifecycle()
+    val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
-    val busy by viewModel.busy.collectAsStateWithLifecycle()
     // 没选过就是跟随系统，开关显示的状态得和实际画出来的一致
     val darkChecked = state.darkMode ?: isSystemInDarkTheme()
 
-    /*
-     * 备份为什么走 SAF（系统文件选择器）而不是自己往某个目录里写：
-     * 一是 App 不需要申请存储权限，父亲不会被权限弹窗拦一道；
-     * 二是文件存哪儿他决定——存到网盘目录、存到微信接收目录都行；
-     * 三是换手机时他能自己找到那个文件，而不是去猜 App 私有目录。
-     */
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri -> uri?.let(viewModel::export) }
-
-    val importLauncher = rememberLauncherForActivityResult(
-        // 有些文件管理器给 JSON 报的是 text/plain 或 application/octet-stream，
-        // 多列几个 MIME，免得文件在选择器里灰着选不中
-        ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let(viewModel::import) }
+    var editing by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -117,24 +120,13 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.padding(top = 4.dp))
 
-            GroupTitle("备份")
-            SettingCard {
-                ActionRow(
-                    title = "导出备份",
-                    enabled = !busy,
-                    onClick = { exportLauncher.launch(backupFileName()) }
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                ActionRow(
-                    title = "导入备份",
-                    enabled = !busy,
-                    onClick = {
-                        importLauncher.launch(
-                            arrayOf("application/json", "text/plain", "application/octet-stream")
-                        )
-                    }
-                )
-            }
+            GroupTitle("云同步")
+            CloudCard(
+                cloud = cloud,
+                syncing = syncing,
+                onEdit = { editing = true },
+                onSync = viewModel::syncNow
+            )
 
             Spacer(modifier = Modifier.padding(top = 4.dp))
 
@@ -145,21 +137,216 @@ fun SettingsScreen(
         }
     }
 
-    // 导出 / 导入的结果：成功说清导了几趟，失败说清为什么
-    message?.let { text ->
+    if (editing) {
+        CloudConfigDialog(
+            initial = cloud,
+            onDismiss = { editing = false },
+            onSave = { config, deviceName ->
+                viewModel.saveCloud(config, deviceName)
+                editing = false
+            }
+        )
+    }
+
+    message?.let { msg ->
         AlertDialog(
             onDismissRequest = viewModel::clearMessage,
             confirmButton = {
                 TextButton(onClick = viewModel::clearMessage) { Text("好") }
             },
-            title = { Text("备份") },
-            text = { Text(text) }
+            title = { Text(msg.title) },
+            text = { Text(msg.text) }
         )
     }
 }
 
-/** 默认文件名带上日期，同一天导两次也不会互相覆盖（系统会自动加 (1)） */
-private fun backupFileName(): String = "账本备份-${LocalDate.now()}.json"
+/**
+ * 云同步那一块。
+ *
+ * 没配置和有配置长得完全不同，是故意的：
+ * 没配的时候整块只回答「我该去哪儿拿那四个东西」，
+ * 配好之后才显示账号、上次同步时间这些「已经不用再管」的信息。
+ */
+@Composable
+private fun CloudCard(
+    cloud: CloudSettings,
+    syncing: Boolean,
+    onEdit: () -> Unit,
+    onSync: () -> Unit
+) {
+    SettingCard {
+        if (!cloud.config.isConfigured) {
+            Text(
+                text = "两台手机共用一本账，靠坚果云同步。先填一次账号和应用密码。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
+            )
+            Text(
+                text = "应用密码在：坚果云网页端 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用密码。不是登录密码。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            ActionRow(title = "填写云盘信息", enabled = !syncing, onClick = onEdit)
+            return@SettingCard
+        }
+
+        InfoRow(title = "账号", value = cloud.config.user)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        InfoRow(title = "云端目录", value = cloud.config.dir)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        InfoRow(title = "这台手机", value = cloud.deviceName.ifBlank { "未命名" })
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        InfoRow(
+            title = "上次同步",
+            value = cloud.lastSyncAt?.let(::formatSyncTime) ?: "还没同步过"
+        )
+
+        cloud.lastError?.let { error ->
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+            )
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        ActionRow(
+            title = if (syncing) "同步中…" else "立即同步",
+            enabled = !syncing,
+            onClick = onSync
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        ActionRow(title = "修改云盘配置", enabled = !syncing, onClick = onEdit)
+    }
+}
+
+/**
+ * 填云盘信息。
+ *
+ * 【为什么密码需要「显示」这个按钮】
+ * 应用密码是坚果云生成的一串随机字符，手抄到手机上必然出错一次；
+ * 看不见字符时，用户只能反复输、反复失败，还以为是密码不对。
+ */
+@Composable
+private fun CloudConfigDialog(
+    initial: CloudSettings,
+    onDismiss: () -> Unit,
+    onSave: (CloudConfig, String) -> Unit
+) {
+    var url by remember { mutableStateOf(initial.config.baseUrl) }
+    var user by remember { mutableStateOf(initial.config.user) }
+    var password by remember { mutableStateOf(initial.config.password) }
+    var dir by remember { mutableStateOf(initial.config.dir) }
+    var deviceName by remember { mutableStateOf(initial.deviceName) }
+    var passwordVisible by remember { mutableStateOf(false) }
+
+    val canSave = user.isNotBlank() && password.isNotBlank()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("云盘信息") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("WebDAV 地址") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = user,
+                    onValueChange = { user = it },
+                    label = { Text("账号（坚果云登录邮箱）") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("应用密码") },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        Text(
+                            text = if (passwordVisible) "隐藏" else "显示",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable { passwordVisible = !passwordVisible }
+                                .padding(8.dp)
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = dir,
+                    onValueChange = { dir = it },
+                    label = { Text("云端目录") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = deviceName,
+                    onValueChange = { deviceName = it },
+                    label = { Text("这台手机叫什么") },
+                    placeholder = { Text("爸的手机 / 妈的手机") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "应用密码在坚果云网页端「安全选项 → 第三方应用管理」里生成，登录密码填了会报 401。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSave,
+                onClick = {
+                    onSave(
+                        CloudConfig(
+                            baseUrl = url.trim().ifBlank { "https://dav.jianguoyun.com/dav/" },
+                            user = user.trim(),
+                            password = password.trim(),
+                            dir = dir.trim().ifBlank { "账本" }
+                        ),
+                        deviceName
+                    )
+                }
+            ) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+/** 「上次同步」只说人话：今天几点、昨天几点，再远就报日期 */
+private fun formatSyncTime(at: Long): String {
+    val time = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())
+    val now = java.time.LocalDate.now()
+    return when (time.toLocalDate()) {
+        now -> "今天 " + time.format(DateTimeFormatter.ofPattern("HH:mm"))
+        now.minusDays(1) -> "昨天 " + time.format(DateTimeFormatter.ofPattern("HH:mm"))
+        else -> time.format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+    }
+}
 
 @Composable
 private fun GroupTitle(text: String) {
@@ -213,7 +400,7 @@ private fun SwitchRow(
     }
 }
 
-/** 一行可点的动作（导出 / 导入）。右侧箭头是「点了会发生点别的」的信号 */
+/** 一行可点的动作（立即同步 / 修改配置）。右侧箭头是「点了会发生点别的」的信号 */
 @Composable
 private fun ActionRow(
     title: String,
@@ -230,7 +417,7 @@ private fun ActionRow(
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
-            // 正在读写文件时整行变淡，用户能看出「点了但先等着」
+            // 正在同步时整行变淡，用户能看出「点了但先等着」
             color = if (enabled) {
                 MaterialTheme.colorScheme.onSurface
             } else {

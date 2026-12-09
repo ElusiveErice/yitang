@@ -1,12 +1,14 @@
 package cn.yitang.tripbook.ui.settings
 
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import cn.yitang.tripbook.data.backup.BackupException
-import cn.yitang.tripbook.data.backup.BackupRepository
 import cn.yitang.tripbook.data.settings.AppSettings
+import cn.yitang.tripbook.data.settings.CloudConfigStore
+import cn.yitang.tripbook.data.settings.CloudSettings
 import cn.yitang.tripbook.data.settings.SettingsStore
+import cn.yitang.tripbook.data.sync.CloudConfig
+import cn.yitang.tripbook.data.sync.SyncOutcome
+import cn.yitang.tripbook.data.sync.SyncRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -17,18 +19,24 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * 设置页的 ViewModel：外观设置 + 备份导出 / 导入。
+ * 设置页的 ViewModel：外观 + 云同步。
  *
  * 【为什么 Activity 和设置页共用这一个类，却各拿一个实例】
  * Activity 那份负责「读」——主题要在整个界面外面套着，越高越好；
  * 设置页那份负责「写」——开关点一下就落 DataStore，写完之后
  * DataStore 的 Flow 会推给 Activity 那份，主题跟着变。
  * 两份之间不直接通信，都只认 SettingsStore 这一个数据源。
+ *
+ * 【同步为什么不在这里管状态机】
+ * 「正在同步」和「同步结果」都在 [SyncRepository] 里，
+ * 这里只负责把结果翻译成一句人话——界面和 ViewModel 都不该知道
+ * 重试了几次、ETag 撞没撞。
  */
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val store: SettingsStore,
-    private val backup: BackupRepository
+    private val cloudStore: CloudConfigStore,
+    private val sync: SyncRepository
 ) : ViewModel() {
 
     val state: StateFlow<AppSettings> = store.settings.stateIn(
@@ -39,13 +47,16 @@ class SettingsViewModel @Inject constructor(
         initialValue = AppSettings()
     )
 
-    /** 导出 / 导入的结果提示。界面弹出对话框后调 [clearMessage] 清掉 */
-    private val _message = MutableStateFlow<String?>(null)
-    val message: StateFlow<String?> = _message.asStateFlow()
+    val cloud: StateFlow<CloudSettings> = cloudStore.settings.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = CloudSettings()
+    )
 
-    /** 正在读写文件：这期间再点按钮会重复触发 SAF，用这个把按钮按住 */
-    private val _busy = MutableStateFlow(false)
-    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+    val syncing: StateFlow<Boolean> = sync.running
+
+    private val _message = MutableStateFlow<UiMessage?>(null)
+    val message: StateFlow<UiMessage?> = _message.asStateFlow()
 
     fun setDarkMode(enabled: Boolean) {
         viewModelScope.launch { store.setDarkMode(enabled) }
@@ -55,41 +66,45 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { store.setLargeText(enabled) }
     }
 
-    fun export(uri: Uri) {
-        if (_busy.value) return
+    fun saveCloud(config: CloudConfig, deviceName: String) {
         viewModelScope.launch {
-            _busy.value = true
-            _message.value = try {
-                val r = backup.exportTo(uri)
-                "已导出 ${r.trips} 趟（${r.segments} 段运输、${r.expenses} 笔支出）"
-            } catch (e: Exception) {
-                "导出失败：${e.friendlyMessage()}"
-            }
-            _busy.value = false
+            cloudStore.saveConfig(config)
+            cloudStore.setDeviceName(deviceName)
         }
     }
 
-    fun import(uri: Uri) {
-        if (_busy.value) return
+    /**
+     * 手动同步。
+     *
+     * 结果一律弹框：成功了要说清「两边现在都是几趟」，失败了要说清「下一步该做什么」——
+     * 「同步失败」四个字对父亲没有用，他需要知道是去重新生成应用密码，还是去连 WiFi。
+     */
+    fun syncNow() {
+        if (syncing.value) return
         viewModelScope.launch {
-            _busy.value = true
-            _message.value = try {
-                val r = backup.importFrom(uri)
-                buildString {
-                    if (r.addedTrips > 0) {
-                        append("导入了 ${r.addedTrips} 趟（${r.addedSegments} 段运输、${r.addedExpenses} 笔支出）")
-                    } else {
-                        append("没有新的趟")
+            val outcome = sync.sync()
+            _message.value = when (outcome) {
+                is SyncOutcome.Success -> UiMessage(
+                    title = "同步完成",
+                    text = buildString {
+                        append("两边现在都是 ${outcome.totalTrips} 趟。")
+                        if (outcome.changedRows > 0) {
+                            append("\n这次从另一台手机同步过来 ${outcome.changedRows} 项。")
+                        } else if (outcome.uploaded) {
+                            append("\n这台手机的改动已经传上去了。")
+                        } else {
+                            append("\n两边本来就是一样的，什么都没动。")
+                        }
                     }
-                    // 跳过的那部分要说清楚，否则用户会以为导入没生效
-                    if (r.skippedTrips > 0) {
-                        append("\n${r.skippedTrips} 趟这台手机上已经有了，已跳过")
-                    }
-                }
-            } catch (e: Exception) {
-                "导入失败：${e.friendlyMessage()}"
+                )
+
+                is SyncOutcome.AuthFailed -> UiMessage("登录失败", outcome.reason)
+                is SyncOutcome.Failed -> UiMessage("同步失败", outcome.reason)
+                SyncOutcome.NotConfigured -> UiMessage(
+                    title = "还没配置云盘",
+                    text = "先用下面的「填写云盘信息」把坚果云的账号和应用密码填进来。"
+                )
             }
-            _busy.value = false
         }
     }
 
@@ -98,11 +113,5 @@ class SettingsViewModel @Inject constructor(
     }
 }
 
-/**
- * 能说清的用中文说，说不清的别把堆栈甩给父亲看。
- * 比如磁盘满了、文件被别的 App 占着，原始 message 全是英文类名。
- */
-private fun Exception.friendlyMessage(): String = when (this) {
-    is BackupException -> message ?: "未知错误"
-    else -> "读写文件时出了问题"
-}
+/** 弹框内容。标题单独给，是因为「同步完成」和「同步失败」该长得不一样 */
+data class UiMessage(val title: String, val text: String)
