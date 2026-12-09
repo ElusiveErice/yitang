@@ -92,11 +92,19 @@ class CloudConfigStore @Inject constructor(
             },
             builtIn = builtInConfig()
         )
+        /*
+         * 【同步时间也按环境算】
+         * `lastSyncAt` 是「上一次同步的时刻」，`AutoSyncPolicy` 用它做「5 分钟内不重复拉」的节流。
+         * 换包之后沿用上一个环境的时间会有两个后果：设置页显示的是另一个账本的同步时间；
+         * 刚在旧环境同步过，新环境启动时被节流跳过，要等五分钟或手动点一下才拉到数据。
+         * 所以同步时间带同一个环境戳，对不上就当「没同步过」。
+         */
+        val syncSameEnv = prefs[KEY_SYNC_STAMP].orEmpty() == envStamp
         CloudSettings(
             config = resolved,
             deviceName = prefs[KEY_DEVICE_NAME].orEmpty().ifBlank { derivedDeviceName },
-            lastSyncAt = prefs[KEY_LAST_SYNC],
-            lastError = prefs[KEY_LAST_ERROR]
+            lastSyncAt = if (syncSameEnv) prefs[KEY_LAST_SYNC] else null,
+            lastError = if (syncSameEnv) prefs[KEY_LAST_ERROR] else null
         )
     }
 
@@ -120,6 +128,7 @@ class CloudConfigStore @Inject constructor(
     suspend fun recordSync(at: Long, error: String? = null) {
         context.cloudDataStore.edit { prefs ->
             prefs[KEY_LAST_SYNC] = at
+            prefs[KEY_SYNC_STAMP] = envStamp
             if (error == null) prefs.remove(KEY_LAST_ERROR) else prefs[KEY_LAST_ERROR] = error
         }
     }
@@ -188,3 +197,6 @@ private val KEY_LAST_ERROR = stringPreferencesKey("last_error")
 
 /** 手填这套配置时用的是哪个环境，见 CloudConfigStore.envStamp */
 private val KEY_ENV_STAMP = stringPreferencesKey("cloud_env_stamp")
+
+/** 上面这次同步发生在哪个环境；换环境后同步时间和错误都作废 */
+private val KEY_SYNC_STAMP = stringPreferencesKey("cloud_sync_stamp")
