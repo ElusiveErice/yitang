@@ -3,6 +3,8 @@ build/
 .gradle/
 .kotlin/
 
+dist/
+
 # 本机配置，别人 clone 后要自己生成
 local.properties
 
