@@ -125,15 +125,31 @@ fun TripListScreen(
             }
 
             // 「一条都没记过」和「筛完没结果」是两件事：前者要教怎么开始，后者要提示换个条件
-            state.empty -> Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-                EmptyTrips(modifier = Modifier.weight(1f))
-                // 全删光了也要留一条回去的路，否则「最近删除」就成了一张空头支票
-                if (state.deleted.isNotEmpty()) {
-                    TrashEntry(
-                        count = state.deleted.size,
-                        onClick = { showTrash = true },
-                        modifier = Modifier.padding(bottom = 16.dp)
-                    )
+            //
+            // 【这一屏也能下拉】
+            // 刚装好的那一屏就是它：本地空空、云端有账。自动同步万一赶上弱网没成功，
+            // 用户看到「还没有数据」又拉不动，只会以为 App 坏了。
+            // 但这一屏的内容本身不滚，Material3 的 PullToRefreshBox 收不到 nested scroll，
+            // 所以套一层只放一个 item 的 LazyColumn，让这一整块自己成为一个可滚动的载体。
+            state.empty -> PullToRefreshBox(
+                isRefreshing = refresh.running,
+                onRefresh = viewModel::refreshFromCloud,
+                modifier = Modifier.fillMaxSize().padding(padding)
+            ) {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    item {
+                        Column(modifier = Modifier.fillParentMaxSize()) {
+                            EmptyTrips(modifier = Modifier.weight(1f))
+                            // 全删光了也要留一条回去的路，否则「最近删除」就成了一张空头支票
+                            if (state.deleted.isNotEmpty()) {
+                                TrashEntry(
+                                    count = state.deleted.size,
+                                    onClick = { showTrash = true },
+                                    modifier = Modifier.padding(bottom = 16.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -151,6 +167,7 @@ fun TripListScreen(
                  * 【为什么「筛完没结果」那个框也能拉】
                  * 它的内容不滚，Material3 收不到 nested scroll，所以拉不动。
                  * 这是有意的取舍：那种状态下用户更需要的是清掉筛选，而不是再等一次网络。
+                 * （「一条都没有」那一屏不一样——它是装完之后的第一屏，必须能拉，见上面。）
                  */
                 PullToRefreshBox(
                     isRefreshing = refresh.running,

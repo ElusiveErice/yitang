@@ -1,23 +1,37 @@
 package cn.yitang.tripbook.data.settings
 
 import android.content.Context
+import android.provider.Settings
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import cn.yitang.tripbook.BuildConfig
 import cn.yitang.tripbook.data.sync.CloudConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.security.MessageDigest
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * 云盘配置：地址、账号、应用密码、目录，外加「这台手机叫什么」和「上次同步是什么时候」。
  *
+ * 【v11 起：全新安装自带一套默认配置】
+ * 四项的值在构建时从项目根的 `cloud.properties`（已 gitignore）注入 `BuildConfig`，
+ * DataStore 里没有值时直接用它。所以父亲换手机、系统重装、误卸载之后再装回来，
+ * 打开就能同步，一个格子都不用点——没人会去手抄那串 16 位应用密码。
+ *
+ * 代价也得写清楚：`BuildConfig.WEBDAV_PASSWORD` 是能反编译出来的，
+ * 谁拿到这个 APK 就等于拿到这个坚果云账号的 WebDAV 读写权。
+ * 它**不只限于 `账本` 这一个目录**——坚果云的应用密码是整个账号范围的。
+ * 兜底三条：账号只用来放账本；应用密码能在网页端随时吊销（吊销后旧包立刻同步不了）；
+ * APK 只单独发给家里人，不进群、不公开。
+ *
  * 【为什么密码就这么明文存在 DataStore 里】
- * 这是应用密码，只对坚果云的一个目录有读写权，随时能在网页端吊销（吊销后这台手机立刻同步不了）。
  * 真要加密，密钥还是得存在同一台手机上，反编译就能拿到——挡住的是偷手机的人，
  * 而偷手机的人本来也能直接看账本。所以不加密，靠「权限最小 + 可吊销」。
  *
@@ -30,15 +44,32 @@ class CloudConfigStore @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
 
+    /**
+     * 没有手填过时用的默认设备名，例如 `手机-7F3A`。
+     *
+     * 取 `ANDROID_ID` 派生：同一台手机（同签名）重装后还是这个名字，
+     * 不同手机天然不同——正好满足「给个默认的、不会重名」。
+     * 只算一次，存在内存里；用户自己填过就以他填的为准。
+     */
+    private val derivedDeviceName: String by lazy {
+        val androidId = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull()
+        deriveDeviceName(androidId)
+    }
+
     val settings: Flow<CloudSettings> = context.cloudDataStore.data.map { prefs ->
         CloudSettings(
-            config = CloudConfig(
-                baseUrl = prefs[KEY_URL] ?: DEFAULT_URL,
-                user = prefs[KEY_USER].orEmpty(),
-                password = prefs[KEY_PASSWORD].orEmpty(),
-                dir = prefs[KEY_DIR] ?: DEFAULT_DIR
+            config = resolveCloudConfig(
+                saved = CloudConfig(
+                    baseUrl = prefs[KEY_URL].orEmpty(),
+                    user = prefs[KEY_USER].orEmpty(),
+                    password = prefs[KEY_PASSWORD].orEmpty(),
+                    dir = prefs[KEY_DIR].orEmpty()
+                ),
+                builtIn = builtInConfig()
             ),
-            deviceName = prefs[KEY_DEVICE_NAME].orEmpty(),
+            deviceName = prefs[KEY_DEVICE_NAME].orEmpty().ifBlank { derivedDeviceName },
             lastSyncAt = prefs[KEY_LAST_SYNC],
             lastError = prefs[KEY_LAST_ERROR]
         )
@@ -66,12 +97,50 @@ class CloudConfigStore @Inject constructor(
             if (error == null) prefs.remove(KEY_LAST_ERROR) else prefs[KEY_LAST_ERROR] = error
         }
     }
-
-    private companion object {
-        const val DEFAULT_URL = "https://dav.jianguoyun.com/dav/"
-        const val DEFAULT_DIR = "账本"
-    }
 }
+
+/** 构建时注入的那套默认值；`cloud.properties` 缺项时 BuildConfig 里是空串，再退到代码里的兜底 */
+private fun builtInConfig(): CloudConfig = CloudConfig(
+    baseUrl = BuildConfig.WEBDAV_URL.ifBlank { DEFAULT_URL },
+    user = BuildConfig.WEBDAV_USER,
+    password = BuildConfig.WEBDAV_PASSWORD,
+    dir = BuildConfig.WEBDAV_DIR.ifBlank { DEFAULT_DIR }
+)
+
+/**
+ * 手填过的优先，没填过的用内置值，内置也没有再用代码兜底。
+ *
+ * 字段粒度而不是整体：将来只想换账号、不想动别的，填一格就够了。
+ */
+internal fun resolveCloudConfig(saved: CloudConfig, builtIn: CloudConfig): CloudConfig =
+    CloudConfig(
+        baseUrl = saved.baseUrl.trim().ifBlank { builtIn.baseUrl }.ifBlank { DEFAULT_URL },
+        user = saved.user.trim().ifBlank { builtIn.user },
+        // 密码不 trim：应用密码是随机串，没有首尾空格，万一有也是密码的一部分
+        password = saved.password.ifBlank { builtIn.password },
+        dir = saved.dir.trim().ifBlank { builtIn.dir }.ifBlank { DEFAULT_DIR }
+    )
+
+/**
+ * 由 `ANDROID_ID` 派生一个默认设备名，如 `手机-7F3A`。
+ *
+ * 用 SHA-256 前两个字节而不是 `hashCode()`：`hashCode` 的取值规则虽然稳定，
+ * 但分布差、相近的 ID 容易撞；4 位十六进制够家里人分辨，也不至于长到显示不下。
+ *
+ * 取不到 `ANDROID_ID`（极少数定制系统）时用随机串：名字只在冲突卡片上用来区分是谁，
+ * 那台机器重启后会换一个也不影响账目，**绝不能让两台都叫「未命名」**。
+ */
+internal fun deriveDeviceName(androidId: String?): String {
+    val seed = androidId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+    val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray())
+    val hex = (0 until 2).joinToString("") { i ->
+        (digest[i].toInt() and 0xFF).toString(16).padStart(2, '0')
+    }
+    return "手机-" + hex.uppercase()
+}
+
+private const val DEFAULT_URL = "https://dav.jianguoyun.com/dav/"
+private const val DEFAULT_DIR = "账本"
 
 data class CloudSettings(
     val config: CloudConfig = CloudConfig(),
