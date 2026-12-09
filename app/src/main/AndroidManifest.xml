@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- 云同步要访问坚果云的 WebDAV。只申请这一个网络权限，不碰存储、不碰位置 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:name=".YiTangApp"
         android:allowBackup="true"

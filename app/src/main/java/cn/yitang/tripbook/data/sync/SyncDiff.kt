@@ -33,14 +33,20 @@ object SyncDiff {
         val localSegments = local.trips.flatMap { it.segments }.associateBy { it.uuid }
         val mergedSegments = merged.trips.flatMap { it.segments }.associateBy { it.uuid }
 
-        val segmentsToUpsert = mergedSegments.values.filter { localSegments[it.uuid] != it }
+        // 带上「它属于哪一趟」：入库时要靠这层关系找到本机那一趟的 tripId，
+        // 段自己的 uuid 只能定位段，定不了父行
+        val segmentsToUpsert = merged.trips
+            .flatMap { trip -> trip.segments.map { SyncSegmentRef(trip.uuid, it) } }
+            .filter { localSegments[it.segment.uuid] != it.segment }
         val segmentsToDelete = localSegments.keys.filter { it !in mergedSegments }
 
         // ---------- 支出 ----------
         val localExpenses = local.trips.flatMap { it.expenses }.associateBy { it.uuid }
         val mergedExpenses = merged.trips.flatMap { it.expenses }.associateBy { it.uuid }
 
-        val expensesToUpsert = mergedExpenses.values.filter { localExpenses[it.uuid] != it }
+        val expensesToUpsert = merged.trips
+            .flatMap { trip -> trip.expenses.map { SyncExpenseRef(trip.uuid, it) } }
+            .filter { localExpenses[it.expense.uuid] != it.expense }
         val expensesToDelete = localExpenses.keys.filter { it !in mergedExpenses }
 
         // ---------- 墓碑 ----------
@@ -78,9 +84,9 @@ object SyncDiff {
 data class SyncPlan(
     val tripsToUpsert: List<SyncTrip>,
     val tripsToDelete: List<String>,
-    val segmentsToUpsert: List<SyncSegment>,
+    val segmentsToUpsert: List<SyncSegmentRef>,
     val segmentsToDelete: List<String>,
-    val expensesToUpsert: List<SyncExpense>,
+    val expensesToUpsert: List<SyncExpenseRef>,
     val expensesToDelete: List<String>,
     val tombstonesToUpsert: List<SyncTombstone>,
     val tombstonesToDelete: List<SyncTombstone>
@@ -98,3 +104,9 @@ data class SyncPlan(
             expensesToUpsert.size + expensesToDelete.size +
             tombstonesToUpsert.size + tombstonesToDelete.size
 }
+
+/** 要写进库的一段路，外加它挂在哪一趟上——入库时要靠这个父 uuid 找本机的 tripId */
+data class SyncSegmentRef(val tripUuid: String, val segment: SyncSegment)
+
+/** 要写进库的一笔支出，同理需要父趟的 uuid */
+data class SyncExpenseRef(val tripUuid: String, val expense: SyncExpense)

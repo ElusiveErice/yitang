@@ -247,6 +247,49 @@ interface TripDao {
     @Query("DELETE FROM deleted_rows WHERE deletedAt < :before")
     suspend fun purgeTombstonesBefore(before: Long): Int
 
+    // ---------- 同步：整库读写（v10） ----------
+
+    /**
+     * 拍快照用：**所有**的趟，包括软删除的和未确认的。
+     *
+     * 和 [tripsForBackup] 的区别正在这里：备份只要「用户认过的账」，
+     * 同步必须连删除状态一起带出去——不然另一台不知道这趟被删了，
+     * 会把它当成本机缺数据又传回来。
+     * 未确认的草稿由上层过滤掉，不在这里查掉，是因为「哪些要传」是同步层的决定。
+     */
+    @Transaction
+    @Query("SELECT * FROM trips ORDER BY departDate, id")
+    suspend fun allTripsForSync(): List<TripWithDetails>
+
+    @Query("SELECT * FROM trips WHERE uuid = :uuid")
+    suspend fun tripByUuid(uuid: String): Trip?
+
+    @Query("SELECT * FROM trip_segments WHERE uuid = :uuid")
+    suspend fun segmentByUuid(uuid: String): TripSegment?
+
+    @Query("SELECT * FROM expenses WHERE uuid = :uuid")
+    suspend fun expenseByUuid(uuid: String): Expense?
+
+    /** 整行覆盖写。调用方必须从库里读出来的那份 copy 改字段，id 不能丢 */
+    @Update
+    suspend fun updateTrip(trip: Trip)
+
+    /** 同步按 uuid 删。物理删——墓碑由同步层单独写，不在这里顺手做 */
+    @Query("DELETE FROM trip_segments WHERE uuid = :uuid")
+    suspend fun deleteSegmentByUuid(uuid: String)
+
+    @Query("DELETE FROM expenses WHERE uuid = :uuid")
+    suspend fun deleteExpenseByUuid(uuid: String)
+
+    @Query("DELETE FROM trips WHERE uuid = :uuid")
+    suspend fun deleteTripByUuid(uuid: String)
+
+    @Query("SELECT * FROM deleted_rows WHERE uuid = :uuid AND tableName = :tableName")
+    suspend fun tombstone(uuid: String, tableName: String): DeletedRow?
+
+    @Query("DELETE FROM deleted_rows WHERE uuid = :uuid AND tableName = :tableName")
+    suspend fun deleteTombstoneByKey(uuid: String, tableName: String)
+
     // ---------- 备份（v20） ----------
 
     /**

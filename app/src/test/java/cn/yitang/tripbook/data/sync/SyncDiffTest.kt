@@ -70,7 +70,7 @@ class SyncDiffTest {
         val plan = SyncDiff.plan(local, merged)
 
         assertTrue(plan.tripsToUpsert.isEmpty())
-        assertEquals(listOf("s2"), plan.segmentsToUpsert.map { it.uuid })
+        assertEquals(listOf("s2"), plan.segmentsToUpsert.map { it.segment.uuid })
         assertEquals(1, plan.changeCount)
     }
 
@@ -93,7 +93,7 @@ class SyncDiffTest {
         val plan = SyncDiff.plan(local, merged)
 
         assertEquals(listOf(tomb), plan.tombstonesToDelete)
-        assertEquals(listOf("s1"), plan.segmentsToUpsert.map { it.uuid })
+        assertEquals(listOf("s1"), plan.segmentsToUpsert.map { it.segment.uuid })
     }
 
     @Test
