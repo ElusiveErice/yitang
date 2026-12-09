@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.yitang.tripbook.data.repository.TripRepository
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,10 +76,32 @@ fun TripListScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val refresh by viewModel.refresh.collectAsStateWithLifecycle()
+    val scrollToTripId by viewModel.scrollToTripId.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     // 回收站是整页共用的一层：列表底部有入口，全空的时候也有入口，
     // 状态放在这里而不是放在某个分支里，两处入口才能打开同一个弹层
     var showTrash by remember { mutableStateOf(false) }
+
+    // 列表的滚动位置放在这里而不是 LazyColumn 里：刚保存完回来要滚到那一条，
+    // 而那时列表可能还在重建，只有把 state 提上来才拿得到
+    val listState = rememberLazyListState()
+
+    // 刚从详情页回来：等这一趟真的进了当前筛选结果，再滚过去。
+    //
+    // 【为什么 key 只有 scrollToTripId，不用 items】
+    // 筛选刚被改掉时，数据要晚一帧才到。把 items 当 key 的话，
+    // 数据一到就重启这个协程，滚到一半的动画被掐断，停在半路。
+    // 改成自己轮询「目标出现了没」，动画就能一次跑完。
+    LaunchedEffect(scrollToTripId) {
+        val id = scrollToTripId ?: return@LaunchedEffect
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (state.items.none { it.id == id } && System.currentTimeMillis() < deadline) {
+            delay(50)
+        }
+        val index = state.items.indexOfFirst { it.id == id }
+        if (index >= 0) listState.animateScrollToItem(index)
+        viewModel.consumeScrollTarget()
+    }
 
     // 下拉的结果只在这里说一次，说完就清掉。
     // 用 snackbar 而不是弹框：下拉是随手动作，弹框一挡，刚拉到的列表反而看不见
@@ -179,6 +203,7 @@ fun TripListScreen(
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
+                            state = listState,
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,

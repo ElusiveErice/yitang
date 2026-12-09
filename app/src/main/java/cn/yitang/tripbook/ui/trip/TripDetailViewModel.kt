@@ -138,6 +138,7 @@ data class TripDetailUiState(
 class TripDetailViewModel @Inject constructor(
     private val repository: TripRepository,
     private val memory: MemoryStore,
+    private val focus: TripFocusStore,
     regions: RegionStore,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
@@ -212,6 +213,7 @@ class TripDetailViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatching { repository.updateDates(tripId, date, returnDate) }
+                .onSuccess { focus.request(tripId) }
                 .onFailure { showMessage(it.message ?: "保存失败") }
         }
     }
@@ -224,6 +226,7 @@ class TripDetailViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatching { repository.updateDates(tripId, trip.departDate, date) }
+                .onSuccess { focus.request(tripId) }
                 .onFailure { showMessage(it.message ?: "保存失败") }
         }
     }
@@ -511,7 +514,12 @@ class TripDetailViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatching { repository.confirmTrip(tripId) }
-                .onSuccess { onExit() }
+                .onSuccess {
+                    // 先记账，再告诉列表「把这趟亮出来」：列表的月份筛选可能停在别的月份，
+                    // 不处理的话这趟刚进库就又被筛掉，看起来就像没保存上
+                    focus.request(tripId)
+                    onExit()
+                }
                 .onFailure { showMessage(it.message ?: "保存失败") }
         }
     }

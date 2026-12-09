@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -93,10 +94,15 @@ data class RefreshState(
 @HiltViewModel
 class TripListViewModel @Inject constructor(
     private val repository: TripRepository,
-    private val sync: SyncRepository
+    private val sync: SyncRepository,
+    private val focus: TripFocusStore
 ) : ViewModel() {
 
     private val filter = MutableStateFlow(ListFilter())
+
+    /** 让列表滚到某一趟。界面滚完调 [consumeScrollTarget] 清掉；null = 不用滚 */
+    private val _scrollToTripId = MutableStateFlow<Long?>(null)
+    val scrollToTripId: StateFlow<Long?> = _scrollToTripId
 
     init {
         // 「最近删除」只留 30 天：开机（= 列表页第一次被创建）时清一次过期数据。
@@ -105,7 +111,27 @@ class TripListViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repository.purgeTrash() }
         }
+
+        // 从详情页回来：把刚动过的那一趟摆到眼前。
+        //
+        // 【为什么在这里改筛选条件，而不是在详情页改】
+        // 筛选是列表页自己的状态，详情页不该知道列表停在哪个月。
+        // 这里收到 id 只做两件事：把它从筛选之外捞回可见范围、给界面一个滚动目标。
+        viewModelScope.launch {
+            focus.pending.collect { id ->
+                if (id == null) return@collect
+                // 先清信号：下面的查询要等 Room 发一次数据，别让它在这期间被重复处理
+                focus.consume()
+                val detail = runCatching { repository.observeTrip(id).first() }.getOrNull()
+                    ?: return@collect
+                filter.update { adjustFilterToShow(it, detail) }
+                _scrollToTripId.value = id
+            }
+        }
     }
+
+    /** 界面滚到了目标位置，把这次请求收掉，免得每次列表刷新又滚一遍 */
+    fun consumeScrollTarget() = _scrollToTripId.update { null }
 
     val uiState: StateFlow<TripListUiState> =
         combine(
@@ -272,9 +298,42 @@ internal fun refreshSummary(outcome: SyncOutcome): String = when (outcome) {
 }
 
 /**
+ * 把筛选条件调整到「至少能看见这一趟」。
+ *
+ * 【为什么按单条趟反推，而不是把筛选整份清空】
+ * 清空最简单，但会顺手抹掉用户自己点出来的条件（比如他正只看「未收」）。
+ * 只放开**恰好挡住这一趟**的那一项，其余原样保留——
+ * 改完之后这趟一定在列表里，别的条件也不至于莫名其妙全没了。
+ *
+ * 三个条件都按 [matches] 的同一套口径判断，不另写一份规则：
+ * 改完再拿 matches 验一次，必须为 true（单测钉住了这一点）。
+ */
+internal fun adjustFilterToShow(f: ListFilter, trip: TripWithDetails): ListFilter {
+    var out = f
+
+    // 月份：只有「确实是月份把它挡掉了」才动它。原来就不限月份的话，保持不限
+    val month = trip.trip.departDate.monthKey()
+    val monthKey = out.monthKey
+    if (monthKey != null && monthKey != month) {
+        out = out.copy(monthKey = month)
+    }
+
+    val city = out.city
+    if (city != null && trip.segments.none { it.fromPlace == city || it.toPlace == city }) {
+        out = out.copy(city = null)
+    }
+
+    if (out.onlyUnreceived && trip.segments.none { it.freightCents > 0L && !it.freightReceived }) {
+        out = out.copy(onlyUnreceived = false)
+    }
+
+    return out
+}
+
+/**
  * 一趟是否满足筛选条件。三个条件是「而且」的关系。
  */
-private fun TripWithDetails.matches(f: ListFilter): Boolean {
+internal fun TripWithDetails.matches(f: ListFilter): Boolean {
     if (f.monthKey != null && trip.departDate.monthKey() != f.monthKey) return false
 
     if (f.onlyUnreceived) {

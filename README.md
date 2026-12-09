@@ -297,8 +297,8 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 | prod | 无后缀 | 另注册的账号 | `账本` | `yitang-prod` |
 
 ```powershell
-.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha14-test.apk
-.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha14.apk
+.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha15-test.apk
+.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha15.apk
 ```
 
 - `cloud.properties` 按环境分段（`webdav.url` / `webdav.user` / `test.dir` / `test.password` / `prod.user` / `prod.dir` / `prod.password`），仍不进 git；生产密码空着时 `-Penv=prod` 直接构建失败，避免打出一个「装上去就登录失败」的包
@@ -328,6 +328,20 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 
 - **状态栏 / 导航栏图标的亮暗**。`enableEdgeToEdge()` 只负责把栏设成透明，图标颜色默认跟系统深浅走。而 App 里可以手动切夜间（系统仍是浅色），所以 `MainActivity` 里用 `SideEffect` 按「App 实际在用的主题」再设一次 `isAppearanceLightStatusBars`。`themes.xml` 只管冷启动第一帧，补了 `values-night` 一套。
 - **窗口底色**。换页时 Compose 的过渡会让新旧两页同时半透明，露出来的是 `windowBackground`。它一度硬编码成白色，深色下切页就闪白。现在改成和页面底色一致的 `@color/page_background`（亮 / 暗两套资源），运行时也同步成当前主题的底色。NavHost 的过渡顺带从默认 700ms 缩到 180ms，避免两页文字长时间叠在一起。
+
+### 保存完回列表：为什么要把筛选改掉
+
+详情页的每个动作都是「改完立刻落库」，列表只是数据库的投影，所以数据从来不会因为「点保存」而丢。但**看不见**是列表自己的状态造成的：月份筛选停在 12 月，而这趟出车日是 11 月 30 日，`matches()` 按出车月份过滤，账好好的、人却以为没记上。
+
+处理办法不是「保存后再弹个提示」，而是让列表**主动把这趟捞回可见范围**：
+
+- 详情页保存成功、或日期改成功时，往 `TripFocusStore`（一个内存里的 `MutableStateFlow<Long?>`）写一个本机 tripId。它只表达「这一次回来该看哪一趟」，不落盘。
+- 列表页收到 id 后调 `adjustFilterToShow(filter, trip)`：**只放开恰好挡住它的那一项**——月份换成它所在的月，城市不命中就清掉城市，只看未收而它没有未收就关掉那个开关。其余条件原样保留，不能因为「要看这一趟」就把用户自己设的筛选整份抹掉。
+- 然后给界面一个滚动目标，`LaunchedEffect` 等这一条进入列表后 `animateScrollToItem` 过去。
+
+这里有一个容易踩的点：`LaunchedEffect` 的 key 只放滚动目标，**不能放 `items`**。放了的话，筛选一改、数据一到就重启协程，滚到一半的动画被掐断，看起来像「滚了一下又弹回去」。
+
+判断标准是纯函数，所以能在 JVM 单测里钉死：`adjustFilterToShow` 调完，`matches()` 必须为 true（`TripFilterFocusTest`）。
 
 ## 代码怎么读（建议顺序）
 
@@ -392,7 +406,7 @@ $env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
 
 > **这个 keystore 丢不得**：丢了以后再也签不出能覆盖安装这个 App 的包，只能卸载重装，手机上已有的账要先用「设置 → 导出备份」导出，装完再导入。请把它和密码单独备份一份。
 
-版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha14` / code 23）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
+版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha15` / code 24）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
 
 Android Studio 打开本目录即可（Studio 自带 JBR，不受系统 JAVA_HOME 影响）。
 
