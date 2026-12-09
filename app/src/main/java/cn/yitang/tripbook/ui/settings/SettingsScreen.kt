@@ -129,6 +129,8 @@ fun SettingsScreen(
                 cloud = cloud,
                 syncing = syncing,
                 conflictCount = conflictCount,
+                autoSync = state.autoSync,
+                onAutoSyncChange = viewModel::setAutoSync,
                 onEdit = { editing = true },
                 onSync = viewModel::syncNow,
                 onOpenConflicts = onOpenConflicts
@@ -189,6 +191,8 @@ private fun CloudCard(
     cloud: CloudSettings,
     syncing: Boolean,
     conflictCount: Int,
+    autoSync: Boolean,
+    onAutoSyncChange: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onSync: () -> Unit,
     onOpenConflicts: () -> Unit
@@ -245,6 +249,25 @@ private fun CloudCard(
                 titleColor = MaterialTheme.colorScheme.primary
             )
         }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        SwitchRow(
+            title = "自动同步",
+            checked = autoSync,
+            onCheckedChange = onAutoSyncChange
+        )
+        // 自动同步是背景动作，得说清它什么时候发生，否则「上次同步」的时间会自己变，
+        // 父亲会以为是别人在动他的账
+        Text(
+            text = if (autoSync) {
+                "打开 App 时自动拉一次，记完账十几秒后自动上传。"
+            } else {
+                "关着：只有点「立即同步」才会和云端交换账目。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 12.dp)
+        )
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         ActionRow(

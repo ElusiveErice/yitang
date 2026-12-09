@@ -30,7 +30,8 @@ class SettingsStore @Inject constructor(
     val settings: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         AppSettings(
             darkMode = prefs[KEY_DARK],
-            largeText = prefs[KEY_LARGE] ?: false
+            largeText = prefs[KEY_LARGE] ?: false,
+            autoSync = prefs[KEY_AUTO_SYNC] ?: true
         )
     }
 
@@ -41,18 +42,30 @@ class SettingsStore @Inject constructor(
     suspend fun setLargeText(enabled: Boolean) {
         context.settingsDataStore.edit { it[KEY_LARGE] = enabled }
     }
+
+    suspend fun setAutoSync(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_AUTO_SYNC] = enabled }
+    }
 }
 
 /**
  * @property darkMode null = 跟随系统
  * @property largeText 大字模式，整体放大字号
+ * @property autoSync 打开 App 自动拉一次、改动后自动上传；默认开
  */
 data class AppSettings(
     val darkMode: Boolean? = null,
-    val largeText: Boolean = false
+    val largeText: Boolean = false,
+    val autoSync: Boolean = true
 )
 
 private val Context.settingsDataStore by preferencesDataStore(name = "app_settings")
 
 private val KEY_DARK = booleanPreferencesKey("dark_mode")
 private val KEY_LARGE = booleanPreferencesKey("large_text")
+
+/**
+ * 自动同步开关**只存本机**，不进云盘配置、也不跟着快照走：
+ * 这是「这台手机愿不愿意现在花流量」的事，不是账本的一部分。
+ */
+private val KEY_AUTO_SYNC = booleanPreferencesKey("auto_sync")

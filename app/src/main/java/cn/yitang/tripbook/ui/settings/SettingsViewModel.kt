@@ -84,6 +84,10 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { store.setLargeText(enabled) }
     }
 
+    fun setAutoSync(enabled: Boolean) {
+        viewModelScope.launch { store.setAutoSync(enabled) }
+    }
+
     fun saveCloud(config: CloudConfig, deviceName: String) {
         viewModelScope.launch {
             cloudStore.saveConfig(config)

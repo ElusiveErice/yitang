@@ -144,7 +144,12 @@ class SyncRepository @Inject constructor(
 
         return SyncOutcome.Success(
             changedRows = applied,
-            totalTrips = merged.trips.size,
+            /*
+             * 「两边现在都是几趟」要说的是父亲看得见的趟数。
+             * 快照里连软删除的趟一起带着（对面要知道哪些被删了），
+             * 直接报 size 会把最近删除那几趟也算进去——他一看数目对不上，就以为账错了。
+             */
+            totalTrips = merged.trips.count { it.deletedAt == null },
             uploaded = needUpload
         )
     }
