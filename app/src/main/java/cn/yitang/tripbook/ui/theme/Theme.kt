@@ -26,7 +26,20 @@ private val LightColors = lightColorScheme(
     surfaceVariant = Blue50,
     onSurfaceVariant = InkMuted,
     outline = Divider,
-    error = Red700
+    error = Red700,
+    /*
+     * 弹出层（对话框、菜单、底部弹层）默认用的是 surfaceContainer* 这一组。
+     * M3 的默认值是带一点紫调的中性色，跟这里的蓝灰配色不是一家人——
+     * 不写的话，设置页的弹窗会突然变成淡紫，和旁边白底的分段弹窗完全是两个 App。
+     * 全部压成纯白，层次交给阴影和蒙层。
+     */
+    surfaceContainerLowest = androidx.compose.ui.graphics.Color.White,
+    surfaceContainerLow = androidx.compose.ui.graphics.Color.White,
+    surfaceContainer = androidx.compose.ui.graphics.Color.White,
+    surfaceContainerHigh = androidx.compose.ui.graphics.Color.White,
+    surfaceContainerHighest = androidx.compose.ui.graphics.Color.White,
+    surfaceDim = PageBackground,
+    surfaceBright = androidx.compose.ui.graphics.Color.White
 )
 
 private val DarkColors = darkColorScheme(
@@ -42,7 +55,15 @@ private val DarkColors = darkColorScheme(
     surfaceVariant = androidx.compose.ui.graphics.Color(0xFF262C33),
     onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFFB6BCC4),
     outline = DarkDivider,
-    error = androidx.compose.ui.graphics.Color(0xFFEF9A9A)
+    error = androidx.compose.ui.graphics.Color(0xFFEF9A9A),
+    // 同上：夜间也要压成 DarkSurface，否则弹窗会比页面泛一点紫
+    surfaceContainerLowest = DarkSurface,
+    surfaceContainerLow = DarkSurface,
+    surfaceContainer = DarkSurface,
+    surfaceContainerHigh = DarkSurface,
+    surfaceContainerHighest = DarkSurface,
+    surfaceDim = DarkBackground,
+    surfaceBright = DarkSurface
 )
 
 /**

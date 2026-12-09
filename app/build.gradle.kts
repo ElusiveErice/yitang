@@ -140,8 +140,8 @@ android {
         // 1.1.0 是第一版交给父亲用的；1.2.0 改名「账本」、换轮胎图标
         // 2.0.0 是云同步版，在 feature/cloud-sync 分支上开发；
         // versionCode 从 3 直接跳到 10，一眼能看出「这不是 1.x」
-        versionCode = 27
-        versionName = "2.0.0-alpha18"
+        versionCode = 28
+        versionName = "2.0.0-alpha19"
 
         // 云盘四项不再写在 defaultConfig：它们随环境变，见下面 buildTypes 里按 env 注入
 
