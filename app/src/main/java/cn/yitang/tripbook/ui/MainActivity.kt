@@ -6,9 +6,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.yitang.tripbook.data.sync.AutoSyncManager
+import cn.yitang.tripbook.ui.activation.ActivationScreen
+import cn.yitang.tripbook.ui.activation.ActivationViewModel
 import cn.yitang.tripbook.ui.settings.SettingsViewModel
 import cn.yitang.tripbook.ui.theme.YiTangTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -22,6 +28,16 @@ class MainActivity : ComponentActivity() {
      * 所以这里单独拿一个 Activity 级的实例，和设置页里那个各读各的 DataStore。
      */
     private val settingsViewModel: SettingsViewModel by viewModels()
+
+    /**
+     * 启动校验。
+     *
+     * 【为什么门开在 Activity 这一层，而不是导航图里一个路由】
+     * 放在导航图里，两条路径都会漏：深链、返回栈回退都可能绕过它；
+     * 而且没激活时底栏还画着，「设置」点得进去。门必须在导航图**外面**，
+     * 未激活时整个界面只有激活页，别的什么都不存在。
+     */
+    private val activationViewModel: ActivationViewModel by viewModels()
 
     /**
      * 自动同步的入口。
@@ -39,12 +55,38 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val settings by settingsViewModel.state.collectAsStateWithLifecycle()
+            val activated by activationViewModel.activated.collectAsStateWithLifecycle()
+
+            /*
+             * 刚激活完要立刻拉一次。
+             *
+             * onStart 里那次 onForeground() 发生在「还没激活」的时候，被激活检查直接挡掉了；
+             * 激活是同一秒内完成的，不会重新走一遍 onStart。少了这一句，新手机输完码
+             * 看到的就是「还没有数据」——父亲会以为账没同步过来，或者以为装错了。
+             * 幂等，已激活的启动不会重复发请求（AutoSyncPolicy 那段间隔）。
+             */
+            LaunchedEffect(activated) {
+                if (activated == true) autoSync.onForeground()
+            }
+
             YiTangTheme(
                 // 没选过（null）就跟随系统
                 darkTheme = settings.darkMode ?: isSystemInDarkTheme(),
                 largeText = settings.largeText
             ) {
-                YiTangNavHost()
+                when (activated) {
+                    // 还没读出来：留一帧空白背景。绝不能先画激活页再跳走，
+                    // 那就是「本来好好的，每次开都闪一下要输码」
+                    null -> Box(Modifier.fillMaxSize())
+                    true -> YiTangNavHost()
+                    false -> ActivationScreen(
+                        input = activationViewModel.input,
+                        error = activationViewModel.error,
+                        checking = activationViewModel.checking,
+                        onInputChange = activationViewModel::onInputChange,
+                        onSubmit = activationViewModel::submit
+                    )
+                }
             }
         }
     }

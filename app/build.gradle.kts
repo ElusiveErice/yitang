@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -89,6 +90,28 @@ fun envDir(env: String): String = envValue(
 
 fun envPassword(env: String): String = envValue(env, "password", "")
 
+/*
+ * ===== 启动校验（装好 App 后要输的那串验证码）=====
+ *
+ * cloud.properties 里放**明文**验证码，这里算成 sha256(salt + code) 注入 APK。
+ * 于是源码和 APK 里都只有哈希，反编译拿不到明文；忘记验证码就打开 cloud.properties 看一眼。
+ *
+ * 为什么不把哈希直接写死在代码里：那样每次换码都要改代码。现在只改配置、重新打包。
+ * 为什么不把校验文件放云盘：云盘账号密码就在 APK 里，读得到的东西挡不住任何人，
+ * 而且首次安装会依赖网络——父亲在信号差的地方连 App 都打不开。
+ *
+ * 留空 = 不启用（照旧直接进）；调试包（.dev）永远跳过，否则每次联调装包都要输码。
+ */
+fun sha256Hex(text: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(text.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+
+val activationCode = cloudProperties.getProperty("activation.code")?.trim()?.lowercase().orEmpty()
+val activationSalt = cloudProperties.getProperty("activation.salt")?.trim()
+    ?.takeIf { it.isNotEmpty() } ?: "yitang"
+val activationHash = if (activationCode.isEmpty()) "" else sha256Hex(activationSalt + activationCode)
+
 // 目录名会拼进 WebDAV 路径。上面已经用 UTF-8 读了，这里再拦一道：
 // 万一文件被存成别的编码，「账本」会以 è´¦æ¬ 的形态进仓库，App 就会在云端建一个乱码目录、
 // 把账传进去，然后「以为云端是空的」。这种错不会崩、只会悄悄传错地方，所以必须构建期就炸。
@@ -117,8 +140,8 @@ android {
         // 1.1.0 是第一版交给父亲用的；1.2.0 改名「账本」、换轮胎图标
         // 2.0.0 是云同步版，在 feature/cloud-sync 分支上开发；
         // versionCode 从 3 直接跳到 10，一眼能看出「这不是 1.x」
-        versionCode = 21
-        versionName = "2.0.0-alpha12"
+        versionCode = 22
+        versionName = "2.0.0-alpha13"
 
         // 云盘四项不再写在 defaultConfig：它们随环境变，见下面 buildTypes 里按 env 注入
 
@@ -150,6 +173,9 @@ android {
             buildConfigField("String", "WEBDAV_USER", "\"${envUser("test")}\"")
             buildConfigField("String", "WEBDAV_PASSWORD", "\"${envPassword("test")}\"")
             buildConfigField("String", "WEBDAV_DIR", "\"${envDir("test")}\"")
+            // 调试包不做启动校验：每次联调都输那串码，纯粹折磨自己
+            buildConfigField("String", "ACTIVATION_HASH", "\"\"")
+            buildConfigField("String", "ACTIVATION_SALT", "\"\"")
         }
 
         release {
@@ -173,6 +199,9 @@ android {
             buildConfigField("String", "WEBDAV_USER", "\"${envUser(releaseEnv)}\"")
             buildConfigField("String", "WEBDAV_PASSWORD", "\"${envPassword(releaseEnv)}\"")
             buildConfigField("String", "WEBDAV_DIR", "\"${envDir(releaseEnv)}\"")
+            // 启动校验：正式包要求输验证码；cloud.properties 里 activation.code 留空则跳过
+            buildConfigField("String", "ACTIVATION_HASH", "\"$activationHash\"")
+            buildConfigField("String", "ACTIVATION_SALT", "\"$activationSalt\"")
         }
     }
 

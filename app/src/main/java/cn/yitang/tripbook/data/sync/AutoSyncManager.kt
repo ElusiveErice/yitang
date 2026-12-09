@@ -3,6 +3,7 @@ package cn.yitang.tripbook.data.sync
 import android.util.Log
 import androidx.room.InvalidationTracker
 import cn.yitang.tripbook.data.local.AppDatabase
+import cn.yitang.tripbook.data.settings.ActivationStore
 import cn.yitang.tripbook.data.settings.CloudConfigStore
 import cn.yitang.tripbook.data.settings.SettingsStore
 import javax.inject.Inject
@@ -44,7 +45,8 @@ class AutoSyncManager @Inject constructor(
     private val sync: SyncRepository,
     private val cloudStore: CloudConfigStore,
     private val settingsStore: SettingsStore,
-    private val database: AppDatabase
+    private val database: AppDatabase,
+    private val activationStore: ActivationStore
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -100,6 +102,9 @@ class AutoSyncManager @Inject constructor(
     }.conflate()
 
     private suspend fun runIfShould(trigger: AutoSyncTrigger) {
+        // 没激活就不碰云盘：装了个没码的包，也不该能把账传上去
+        if (!activationStore.isActivatedNow()) return
+
         val settings = settingsStore.settings.first()
         val cloud = cloudStore.current()
         val now = System.currentTimeMillis()

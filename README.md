@@ -297,8 +297,8 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 | prod | 无后缀 | 另注册的账号 | `账本` | `yitang-prod` |
 
 ```powershell
-.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha11-test.apk
-.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha11.apk
+.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha13-test.apk
+.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha13.apk
 ```
 
 - `cloud.properties` 按环境分段（`webdav.url` / `webdav.user` / `test.dir` / `test.password` / `prod.user` / `prod.dir` / `prod.password`），仍不进 git；生产密码空着时 `-Penv=prod` 直接构建失败，避免打出一个「装上去就登录失败」的包
@@ -308,6 +308,19 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 - **环境戳**：手填值一直优先于内置值，但换包后旧手填值会挡住新内置值（装生产包还在读测试账）。所以手填时记一笔 `ENV|USER|DIR`，读的时候对不上就整份忽略
 - **同步时间也带戳**：`lastSyncAt` 用来做「5 分钟内不重复拉」的节流。不分环境的话，换包后设置页显示的是另一个账本的同步时间，而且启动时会被节流跳过，要等五分钟才拉到数据。现在同步时一并记环境戳，对不上就当没同步过
 - **坑**：`CloudConfig` 的 `dir` 默认值一度是 `"账本"`，而「什么都没存过」传的是 `CloudConfig()`，于是它被当成手填值，内置的 `账本-test` 永远不生效。默认值必须是空串，兜底值只放在 `CloudConfigStore.DEFAULT_DIR`——用空对象表示「没存过」时，每个字段的默认值都得是空的
+
+### 启动验证码门：APK 外流也进不去
+
+应用密码内置在 APK 里，包一旦转给别人，等于把整个账本的读写权一起给出去了。所以从 alpha13 起，正式包装好后必须先输一次激活码：
+
+- 校验依据是 `BuildConfig.ACTIVATION_HASH`，由构建期从 `cloud.properties` 的 `activation.code` 算出 `sha256(salt + code)` 注入。**源码和 APK 里都只有哈希**，明文只在本地那个不进 git 的配置文件里；换码 = 改配置重打包
+- 校验不依赖云盘、不联网：首次安装时不联坚果云也进得去，装完输一次码即可
+- 通过后写 `activation.activated_env`（值同样是 `ENV|USER|DIR` 指纹），之后每次启动直接进，不再问；换环境会再问一次
+- **调试包（`.dev`）永远跳过**，联调不至于每次装包都要输码；`ACTIVATION_HASH` 为空时不启用校验，别人 clone 下来照旧能跑
+- 未激活时 `AutoSyncManager` 不跑，装了个没码的包也传不上去
+- 门在 `MainActivity` 外层，不是导航图里的一个路由：放导航图里，深链和返回栈能绕过去，底栏也还会画出来
+
+它挡的是「拿到 APK、不知道激活码、也不会技术」的人。会改包的人能删掉校验，会 WebDAV 的人能从 APK 里取出账号密码直接读写——这一点写在 `ActivationStore` 的注释里，别高估这道门。
 
 ## 代码怎么读（建议顺序）
 
@@ -372,7 +385,7 @@ $env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
 
 > **这个 keystore 丢不得**：丢了以后再也签不出能覆盖安装这个 App 的包，只能卸载重装，手机上已有的账要先用「设置 → 导出备份」导出，装完再导入。请把它和密码单独备份一份。
 
-版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha11` / code 20）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
+版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha13` / code 22）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
 
 Android Studio 打开本目录即可（Studio 自带 JBR，不受系统 JAVA_HOME 影响）。
 
