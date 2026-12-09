@@ -321,6 +321,39 @@ interface TripDao {
     @Query("UPDATE trips SET deletedAt = :timestamp, updatedAt = :timestamp WHERE uuid = :uuid")
     suspend fun softDeleteTripByUuid(uuid: String, timestamp: Long)
 
+    // ---------- 导出 Excel（v21） ----------
+
+    /**
+     * 按出车日期区间取趟，给导出用。
+     *
+     * 【为什么按「出车日期」筛，不按回家日期】
+     * 司机记的是「哪天出的门」，报表也是按月看出车。
+     * 一趟跨月（11/30 出门 12/1 回），按回家日筛会让它出现在十二月，
+     * 父亲对不上「十一月底那趟到底算哪个月」。
+     *
+     * 软删除的不导（那是回收站里的），未确认的草稿也不导（那是没记完的）。
+     */
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM trips
+        WHERE deletedAt IS NULL AND confirmed = 1
+          AND departDate >= :fromEpochDay AND departDate <= :toEpochDay
+        ORDER BY departDate, id
+        """
+    )
+    suspend fun tripsForExport(fromEpochDay: Long, toEpochDay: Long): List<TripWithDetails>
+
+    /** 界面上的「共 N 趟」用它，不用把几百趟连段和支出一起捞出来 */
+    @Query(
+        """
+        SELECT COUNT(*) FROM trips
+        WHERE deletedAt IS NULL AND confirmed = 1
+          AND departDate >= :fromEpochDay AND departDate <= :toEpochDay
+        """
+    )
+    suspend fun countTripsForExport(fromEpochDay: Long, toEpochDay: Long): Int
+
     // ---------- 备份（v20） ----------
 
     /**

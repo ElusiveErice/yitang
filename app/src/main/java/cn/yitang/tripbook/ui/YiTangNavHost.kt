@@ -24,6 +24,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import cn.yitang.tripbook.ui.conflict.ConflictScreen
+import cn.yitang.tripbook.ui.export.ExportScreen
 import cn.yitang.tripbook.ui.settings.SettingsScreen
 import cn.yitang.tripbook.ui.stats.StatsScreen
 import cn.yitang.tripbook.ui.trip.TripDetailScreen
@@ -92,6 +93,15 @@ object SettingsRoute
 @Serializable
 object ConflictRoute
 
+/**
+ * 导出 Excel：同样从设置页压栈进来。
+ *
+ * 它做的是「一次性取数据带出去」，不是日常记账路径，
+ * 所以和疑似重复一样不占底栏。
+ */
+@Serializable
+object ExportRoute
+
 /** 统计页：底栏中间那一格 */
 @Serializable
 object StatsRoute
@@ -140,11 +150,18 @@ fun YiTangNavHost() {
             }
 
             composable<SettingsRoute> {
-                SettingsScreen(onOpenConflicts = { navController.navigate(ConflictRoute) })
+                SettingsScreen(
+                    onOpenConflicts = { navController.navigate(ConflictRoute) },
+                    onOpenExport = { navController.navigate(ExportRoute) }
+                )
             }
 
             composable<ConflictRoute> {
                 ConflictScreen(onBack = { navController.popBackStack() })
+            }
+
+            composable<ExportRoute> {
+                ExportScreen(onBack = { navController.popBackStack() })
             }
 
             composable<StatsRoute> {

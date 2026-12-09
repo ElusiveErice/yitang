@@ -71,6 +71,7 @@ import java.time.format.DateTimeFormatter
 fun SettingsScreen(
     // 疑似重复页是压栈进去的子页面（不是底栏 tab），导航回调从外面传进来
     onOpenConflicts: () -> Unit = {},
+    onOpenExport: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -132,6 +133,17 @@ fun SettingsScreen(
                 onSync = viewModel::syncNow,
                 onOpenConflicts = onOpenConflicts
             )
+
+            Spacer(modifier = Modifier.padding(top = 4.dp))
+
+            GroupTitle("数据")
+            SettingCard {
+                ActionRow(
+                    title = "导出 Excel",
+                    subtitle = "按时间段导出，一趟汇总 + 分段明细",
+                    onClick = onOpenExport
+                )
+            }
 
             Spacer(modifier = Modifier.padding(top = 4.dp))
 
@@ -424,9 +436,10 @@ private fun SwitchRow(
 @Composable
 private fun ActionRow(
     title: String,
-    enabled: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit,
-    titleColor: Color? = null
+    titleColor: Color? = null,
+    subtitle: String? = null
 ) {
     Row(
         modifier = Modifier
@@ -435,17 +448,25 @@ private fun ActionRow(
             .padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            // 正在同步时整行变淡，用户能看出「点了但先等着」
-            color = when {
-                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                titleColor != null -> titleColor
-                else -> MaterialTheme.colorScheme.onSurface
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                // 正在同步时整行变淡，用户能看出「点了但先等着」
+                color = when {
+                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                    titleColor != null -> titleColor
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-        )
-        Spacer(modifier = Modifier.weight(1f))
+        }
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,

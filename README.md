@@ -29,7 +29,8 @@ app/src/main/java/cn/yitang/tripbook/
 │   ├── local/            Room：entity / dao / model / Converters / AppDatabase
 │   ├── regions/          RegionStore + 搜索（读 assets/regions.txt）
 │   ├── settings/         MemoryStore（DataStore 存常用城市与货物次数）
-│   ├── backup/           BackupRepository（JSON 导出 / 合并导入）
+│   ├── backup/           BackupRepository（v20 的 JSON 备份，界面已移除）
+│   ├── export/           XlsxWriter / ExcelSheets / ExportRange / ExportRepository
 │   └── repository/       TripRepository（一趟的读写全在事务里）
 ├── domain/               ProfitCalculator（唯一的利润口径，纯函数）
 ├── di/                   AppModule
@@ -64,7 +65,7 @@ app/src/main/assets/regions.txt   内置地名，每行「省|市|区县」，33
 - **最近删除**（v26）：删掉的趟躺在列表最底下那个「最近删除 N 趟」里，点开能还原。留 30 天，过了就在下次打开 App 时真删掉（连分段和支出一并清，靠外键级联）。删一趟之前那句「账目记录会保留」，从这一版起才是真话
 - 毛利口径：`毛利 = 运费 − 信息费 − 本趟支出`
 - **设置页**（v17 起，v18 移到底栏 tab）：夜间模式、大字模式两个开关即时生效、重启保留；底部显示版本号
-- **备份**（v20）：设置页 → 导出 / 导入。一个 JSON 文件，走系统文件选择器，App 不申请存储权限；导入是合并而不是覆盖
+- **备份**（v20）：设置页 → 导出 / 导入。一个 JSON 文件，走系统文件选择器，App 不申请存储权限；导入是合并而不是覆盖（2.0 起界面已移除，云端快照即备份，改为导出 Excel）
 - **统计**（v23）：底栏中间。按年份切换（末尾一项是「全部」），汇总卡给毛利、平均每趟、趟数、运费、未收；下面两张 12 根柱子的月度图——按月毛利、每月趟数
 - **筛选**（v24 起，v25 改成一行）：列表顶上一行三格——月份、只看未收、城市。月份和城市点开是下拉，收款那格点一下就切。选中变淡蓝底蓝字，一眼看得出正在筛什么。**没有搜索框**（v25 撤掉）：城市格已经把「找某条线的账」这件事说完了
 
@@ -184,7 +185,27 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 
 **已知取舍**：一天真跑两趟短途会被问一次（点「都留着」后不再问）；三台手机会两两成对，不会合并成一组——否则「留哪条」没法表达。
 
-**尚未做**：按筛选导出 Excel，墓碑保留期改 60 天，自动同步（目前只有设置页的手动按钮）。
+### 导出 Excel
+
+备份/恢复那两个入口已经删了：云端快照就是备份，再让父亲在两个概念里挑只会选错。他要的是「把这个月的账发给别人 / 自己拿 Excel 算一遍」，所以只留导出。
+
+| 文件 | 干什么 |
+|---|---|
+| `data/export/XlsxWriter.kt` | 手写 OOXML：`Sheet` / `Cell.Text|Number|Money|Day` → zip 里的几份 XML |
+| `data/export/ExcelSheets.kt` | 纯函数：`List<TripWithDetails>` → 两张表。`ExcelSheetsTest` 11 条 |
+| `data/export/ExportRange.kt` | 区间 / 五个预设 / 默认文件名。`ExportRangeTest` 12 条 |
+| `data/export/ExportRepository.kt` | 按区间取趟 + 写 `openOutputStream(uri)` |
+| `ui/export/*` | 预设 chip + 自定义日期 + 「共 N 趟」+ 导出按钮 + SAF `CreateDocument` |
+
+- **不引 POI**：Android 上要先吃 10 MB 依赖和一堆 AWT 类，而需求只有「多 sheet、表头加粗、金额/日期是数」三件事。xlsx 就是个 zip 装 XML，手写可控，`XlsxWriterTest` 8 条盯着「错了 Excel 就报文件损坏」的那几个点
+- **不做 sharedStrings**：文本一律 `inlineStr`。文件会大一些，但少一张要维护索引的表，也不会出现「同一段文字两次、索引对不上」的经典错误
+- **金额和日期必须是数字**：写成 `¥1,200.00` 的文本就没法求和、没法排序，老人拿它做年度合计只能自己按计算器，这个导出就白做了。所以金额写「元」的数值 + `#,##0.00`，日期写 Excel 序列号（原点 1899-12-30）+ `yyyy-mm-dd`
+- 两张表各回答一个问题：`一趟汇总`一行一趟（这个月跑了多少趟、挣了多少），`分段明细`一行一段（哪段跑了哪到哪、哪笔钱还没收）。**不做第三张支出明细**：支出在汇总里已经是一列，三个 sheet 父亲自己翻不起来
+- 空值一律留空格子，不写 `-` 也不写 0；放空段（运费 0）不显示「未收」；路线只写首段起点 → 末段终点
+- 界面**先给趟数**：导出是一次性动作，选错区间要到打开 Excel 才发现，一个「共 N 趟」就能当场确认
+- 存哪由系统文件选择器决定：Android 10 后不能随便写公共目录，顺带解决「导完怎么发出去」（下载、微信、网盘都在那个界面里）
+
+**尚未做**：墓碑保留期改 60 天，自动同步（目前只有设置页的手动按钮）。
 
 ## 代码怎么读（建议顺序）
 
