@@ -81,7 +81,8 @@ fun ActivationScreen(
             Spacer(Modifier.height(10.dp))
 
             Text(
-                text = "请输入激活码",
+                // 有两个框了，标题就不能只说「请输入激活码」
+                text = "填一次，以后不用再填",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -94,17 +95,15 @@ fun ActivationScreen(
                 value = name,
                 onValueChange = onNameChange,
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("你叫什么") },
-                placeholder = { Text("例如：爸、妈") },
+                label = { Text("用户名") },
+                // 不限键盘类型、不关自动纠错：中文名字要能正常打出来。
+                // 占位文案也不写「爸 / 妈」——这台手机也可能就是你自己在用
+                placeholder = { Text("请输入用户名") },
                 supportingText = { Text("记的账上会显示这个名字，以后能在设置里改") },
                 singleLine = true,
                 enabled = !checking,
                 shape = RoundedCornerShape(12.dp),
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
-                    autoCorrectEnabled = false,
-                    imeAction = ImeAction.Next
-                )
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
             )
 
             Spacer(Modifier.height(20.dp))

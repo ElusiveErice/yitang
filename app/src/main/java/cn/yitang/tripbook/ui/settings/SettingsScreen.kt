@@ -164,9 +164,9 @@ fun SettingsScreen(
                         title = "发现 $conflictCount 处疑似重复",
                         subtitle = "两条日期重叠的账，挑一条留下就好",
                         onClick = onOpenConflicts,
-                        // 用主色而不是红色：这不是错误，是「有两件事长得一样，你挑一个」，
-                        // 红色会让人以为账出了问题
-                        titleColor = MaterialTheme.colorScheme.primary
+                        // 用错误色：这是「需要你动手处理一下」的事，不是普通设置项。
+                        // 之前用主色（蓝），混在一堆蓝色可点行里根本跳不出来
+                        titleColor = MaterialTheme.colorScheme.error
                     )
                 }
             }
@@ -187,6 +187,17 @@ fun SettingsScreen(
 
             GroupTitle("关于")
             SettingCard {
+                /*
+                 * 环境放在这一组，和版本号挨着：这两条回答的是同一个问题——
+                 * 「我手上这个 APK 是什么」。连的是测试目录还是父母那本真账，
+                 * 光看账号和目录名未必反应得过来，装错包时这是唯一能立刻发现的线索，
+                 * 所以它不该跟着「云盘信息」一起被折进一个条目里。
+                 */
+                InfoRow(
+                    title = "环境",
+                    value = if (BuildConfig.ENV == "prod") "生产" else "测试"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 InfoRow(title = "版本", value = appVersion(LocalContext.current))
             }
         }
@@ -262,35 +273,16 @@ private fun CloudCard(
         }
 
         /*
-         * 环境写在第一行：同一个界面，连的是测试目录还是父母那本真账，
-         * 光看账号和目录名未必反应得过来。装错包时这一行是唯一能立刻发现的线索。
+         * 已配置之后的顺序：自动同步 → 立即同步 → 云盘信息。
+         *
+         * 这个顺序是「按用得着的频率」排的，不是按配置的层级：
+         * 自动同步是日常状态（打开就拉、记完就传），扫一眼就知道它在不在；
+         * 立即同步是偶尔手点一次；云盘信息是填完就再也不用看的东西。
+         *
+         * 【为什么云盘信息收成一条】
+         * 以前账号、目录各占一行，「上次同步」「修改配置」又各占一行，一屏全被它占满，
+         * 而这几行平时没有任何信息量。现在只有一行「账号 · 目录」，点进去才改。
          */
-        InfoRow(
-            title = "环境",
-            value = if (BuildConfig.ENV == "prod") "生产" else "测试"
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        InfoRow(title = "账号", value = cloud.config.user)
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        InfoRow(title = "云端目录", value = cloud.config.dir)
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        InfoRow(
-            title = "上次同步",
-            value = cloud.lastSyncAt?.let(::formatSyncTime) ?: "还没同步过"
-        )
-
-        cloud.lastError?.let { error ->
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            Text(
-                text = error,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
-            )
-        }
-
-        // 只在真的有料的时候出现。0 处时留一行「没有重复」只是噪音
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         SwitchRow(
             title = "自动同步",
             checked = autoSync,
@@ -312,11 +304,30 @@ private fun CloudCard(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         ActionRow(
             title = if (syncing) "同步中…" else "立即同步",
+            // 「上次同步」跟着这一行：它回答的是「我上一次手动/自动拉是什么时候」，
+            // 和「现在再拉一次」是同一个问题
+            subtitle = "上次同步：" + (cloud.lastSyncAt?.let(::formatSyncTime) ?: "还没同步过"),
             enabled = !syncing,
             onClick = onSync
         )
+
+        cloud.lastError?.let { error ->
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+            )
+        }
+
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        ActionRow(title = "修改云盘配置", enabled = !syncing, onClick = onEdit)
+        ActionRow(
+            title = "云盘信息",
+            subtitle = "${cloud.config.user} · ${cloud.config.dir}",
+            enabled = !syncing,
+            onClick = onEdit
+        )
     }
 }
 
@@ -453,8 +464,10 @@ private fun UserNameDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(12) },
-                    label = { Text("叫什么") },
-                    placeholder = { Text("爸 / 妈") },
+                    label = { Text("用户名") },
+                    // 不写「爸 / 妈」：这名字不一定是别人替你记，也可能就是你自己。
+                    // 也不限键盘类型——中文名字必须能打，用默认键盘
+                    placeholder = { Text("请输入用户名") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

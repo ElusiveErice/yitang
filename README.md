@@ -272,18 +272,22 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 | 2 | `cloud.properties` → `BuildConfig.WEBDAV_*`（文件本身 gitignore，仓库里只有键名） |
 | 3 | 代码常量（`https://dav.jianguoyun.com/dav/` + 目录 `账本`） |
 
-设备名没填过就按 `ANDROID_ID` 派生 `手机-XXXX`（SHA-256 取两字节转四位十六进制；取不到 ID 用随机 UUID 当种子），同一台手机名字稳定，且绝不留「未命名」。手填的名字存在 DataStore，**卸载会丢，重装回到派生名**。
+设备名没填过就按 `ANDROID_ID` 派生 `手机-XXXX`（SHA-256 取两字节转四位十六进制；取不到 ID 用随机 UUID 当种子），同一台手机名字稳定，且绝不留「未命名」。手填的名字从 v12 起存在 `devices` 表、跟着快照走，**卸载重装会得到一个新的设备身份**，所以要重新起名。
 
 **踩过的坑（必须记住）**：`java.util.Properties.load(InputStream)` 规定按 ISO-8859-1 解码，中文值「账本」会被读成 `è´¦æ¬`。后果不是报错，而是**静默地建出一个乱码目录、往里传了一份空快照**——表面上就像「重装后数据丢了」。所以这里用 `reader(Charsets.UTF_8)`，并在 `build.gradle.kts` 加构建期校验：值里出现 `Ã`/`Â`/`è` 这类乱码特征就直接构建失败。
 
-### 设置页为什么分成「本机」和「云同步」
+### 设置页为什么分成「本机 / 数据 / 云同步 / 关于」
 
-设备名（「这台手机叫什么」）曾经放在云盘信息弹框里，那是图省事，归属是错的：名字跟坚果云没有关系，快照里带的是设备 UUID，它不参与认证、不参与合并，改名字也不碰任何一条账。
+分组的依据是**「这条设置属于哪一层」**，不是「放在哪个页面好看」：
 
-- **本机**：夜间模式、大字模式、这台手机叫什么——都是「换台手机就该重设一遍」的东西
-- **云同步**：账号、云端目录、上次同步、自动同步、立即同步、修改云盘配置——都是「两台手机共用一份账」的东西
-- ViewModel 也分开：`saveCloud(config)` 与 `setDeviceName(name)` 互不牵连，改名字不会顺带重写云盘配置
-- **名字留空 = 回到自动派生名**：没有这条，用户填错名字就只能卸载重装。读取侧 `ifBlank { derivedDeviceName }` 本来就兜得住，弹框不该再把空名禁掉
+- **本机**：夜间模式、大字模式、用户名——换台手机就得重设一遍；用户名虽然会随快照传出去，但用户心里它就是「我这台叫什么」
+- **数据**：导出 Excel、疑似重复——都是「账本身的事」。疑似重复以前挂在云同步里，可用户看到的是「有两条一样的账」，不是「同步出了状况」，所以它属于这里
+- **云同步**：自动同步开关（第一条，日常状态一眼可见）→ 立即同步（带「上次同步」时间）→ 云盘信息（一行 `账号 · 目录`，点进去才改）。以前账号、目录、上次同步、修改配置各占一行，一屏全是平时没有信息量的东西
+- **关于**：环境 + 版本。这两条回答同一个问题——「我手上这个 APK 是什么、连的是哪本账」。环境不能折进「云盘信息」条目里，否则装错包时就没有一眼能发现的线索
+
+ViewModel 也分开：`saveCloud(config)` 与 `setUserName(name)` 互不牵连，改名字不会顺带重写云盘配置。
+
+**用户名不许空**（v12 起）：空的用户名在冲突卡片上等于没名字，而那是唯一需要区分「谁记的」的地方。想不出叫什么的，宁可留着自动派生的 `手机-7F3A`。
 
 ### 交互：输入类弹窗点蒙层不关
 
@@ -301,8 +305,8 @@ v2 之后：路线不再存在总单上，改由分段推导；欠款不再按�
 | prod | 无后缀 | 另注册的账号 | `账本` | `yitang-prod` |
 
 ```powershell
-.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha16-test.apk
-.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha16.apk
+.\gradlew.bat :app:assembleRelease             # 测试包 → 2.0.0-alpha17-test.apk
+.\gradlew.bat :app:assembleRelease -Penv=prod  # 生产包 → 2.0.0-alpha17.apk
 ```
 
 - `cloud.properties` 按环境分段（`webdav.url` / `webdav.user` / `test.dir` / `test.password` / `prod.user` / `prod.dir` / `prod.password`），仍不进 git；生产密码空着时 `-Penv=prod` 直接构建失败，避免打出一个「装上去就登录失败」的包
@@ -428,7 +432,7 @@ $env:JAVA_HOME = "E:\Java\jdk-21.0.2+13"
 
 > **这个 keystore 丢不得**：丢了以后再也签不出能覆盖安装这个 App 的包，只能卸载重装，手机上已有的账要先用「设置 → 导出备份」导出，装完再导入。请把它和密码单独备份一份。
 
-版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha16` / code 25）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
+版本号在 `app/build.gradle.kts` 的 `defaultConfig` 里（当前 `2.0.0-alpha17` / code 26）。以后每次要给父亲更新包，改版本号再 `assembleRelease`；只要还用同一个 keystore，新包能直接覆盖旧包升级，数据不动。
 
 Android Studio 打开本目录即可（Studio 自带 JBR，不受系统 JAVA_HOME 影响）。
 
