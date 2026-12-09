@@ -64,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -888,6 +889,12 @@ private fun SegmentDialogContent(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        /*
+         * 点蒙层不关：这一屏填的是「起终点 + 运费 + 重量 + 信息费」，一项一项敲进去，
+         * 手指从输入框往下滑到「保存」时很容易先擦到蒙层。一擦就关，好不容易填的半段全没了，
+         * 而且用户往往以为是「保存失败」。要退出必须点取消或按返回键——那是明确动作。
+         */
+        properties = DialogProperties(dismissOnClickOutside = false),
         // 白底：默认的 surfaceContainerHigh 会掺一点主题蓝，白底更干净，也让输入框的边框更清楚
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(if (dialog.segmentId == null) "加一段运输" else "改这一段") },
@@ -978,6 +985,8 @@ private fun ExpenseDialogContent(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        // 同上：金额和备注已经敲进去了，误触蒙层就关掉等于白填
+        properties = DialogProperties(dismissOnClickOutside = false),
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(if (dialog.expenseId == null) "记一笔支出" else "改这一笔") },
         text = {

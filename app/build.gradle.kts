@@ -68,8 +68,8 @@ android {
         // 1.1.0 是第一版交给父亲用的；1.2.0 改名「账本」、换轮胎图标
         // 2.0.0 是云同步版，在 feature/cloud-sync 分支上开发；
         // versionCode 从 3 直接跳到 10，一眼能看出「这不是 1.x」
-        versionCode = 17
-        versionName = "2.0.0-alpha8"
+        versionCode = 18
+        versionName = "2.0.0-alpha9"
 
         // 云盘四项：仓库里没有值（见文件头的说明），构建时从 cloud.properties 注入
         buildConfigField("String", "WEBDAV_URL", "\"${cloudValue("webdav.url", "https://dav.jianguoyun.com/dav/")}\"")

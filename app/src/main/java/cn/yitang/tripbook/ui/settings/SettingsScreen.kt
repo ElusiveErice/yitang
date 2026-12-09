@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -328,6 +329,8 @@ private fun CloudConfigDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        // 手抄 16 位应用密码时误触蒙层关掉，是最让人崩溃的一种「白干」
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("云盘信息") },
         text = {
             Column(
@@ -425,6 +428,7 @@ private fun DeviceNameDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("这台手机叫什么") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
