@@ -11,6 +11,7 @@ import cn.yitang.tripbook.data.local.model.TripWithDetails
 import cn.yitang.tripbook.data.settings.DeviceStore
 import cn.yitang.tripbook.data.sync.HybridClock
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
@@ -323,8 +324,19 @@ class TripRepository @Inject constructor(
      * 软删除从 v8 就有了，但一直没有任何界面能看见这些行——
      * 删掉的趟等于直接消失，只剩数据库里一堆谁也不读的数据。
      * 这个 Flow 就是给那些行开的唯一一个窗口。
+     *
+     * 【v11 起只给最近 30 天的】
+     * 趟被删之后，那一行要留 [TOMBSTONE_KEEP_DAYS]（60 天）——它是这一趟的墓碑，
+     * 另一台手机靠它知道「这趟已经没了」，否则隔了一个多月再打开，
+     * 对方会把已经删掉的趟当成「本机缺数据」重新传回来（复活）。
+     * 但界面上的承诺还是 30 天：超过这个窗口就不再列出来，让用户看到的和以前一致。
+     * 所以这里按 [TRASH_KEEP_DAYS] 过滤一层，库里的行不动。
      */
-    fun observeDeletedTrips(): Flow<List<TripWithDetails>> = tripDao.observeDeletedTrips()
+    fun observeDeletedTrips(): Flow<List<TripWithDetails>> =
+        tripDao.observeDeletedTrips().map { rows ->
+            val since = clock.now() - TRASH_KEEP_DAYS * DAY_MS
+            rows.filter { isVisibleInTrash(it.trip.deletedAt, since) }
+        }
 
     /**
      * 从「最近删除」捞回来。
@@ -335,28 +347,44 @@ class TripRepository @Inject constructor(
     suspend fun restoreTrip(tripId: Long) = tripDao.restoreTrip(tripId, clock.now())
 
     /**
-     * 清掉删除超过 [keepDays] 天的趟。
+     * 清掉删除超过 [TOMBSTONE_KEEP_DAYS] 天的趟和墓碑。
      *
-     * 【为什么是 30 天】
-     * 误删这件事，人通常当天或第二天就会发现（对账、翻上个月的账）。
-     * 30 天足够覆盖「月底结算时才想起来」这种慢场景，
-     * 又不至于让垃圾数据在库里待上一年。
+     * 【为什么现在按 60 天，而不是界面上那个 30 天】
+     * 趟被删之后，`trips.deletedAt` 那一列就是它的墓碑——主单不走 `deleted_rows`，
+     * 因为它自己那行还在库里，时间戳已经说明一切。所以**物理删掉这行 = 抹掉这条删除记录**。
+     *
+     * 只留 30 天会出真问题：另一台手机要是这一个多月没打开过 App，
+     * 它那边的这趟还活着，一同步就把「活着的版本」推回来；本机已经没了墓碑，
+     * 只能收下——删掉的账就这样复活了。所以两个窗口分开：
+     * - 30 天：只是「最近删除」里不再列出来（见 [observeDeletedTrips]），用户视角和以前一样
+     * - 60 天：才真删行、真删墓碑，给对面留出足够长的窗口把它也删掉
+     *
+     * 误删本身通常当天或第二天就会发现（对账、翻上个月的账），
+     * 30 天够覆盖「月底结算时才想起来」；多留那 30 天不占界面、也不占注意力，
+     * 只是几百行数据，一年删过的东西撑死几百 KB。
      *
      * 幂等、开销很小（一条带索引条件的 DELETE），
      * 每次列表页初始化跑一次即可，不需要定时任务。
      */
-    suspend fun purgeTrash(keepDays: Long = TRASH_KEEP_DAYS): Int {
+    suspend fun purgeTrash(): Int {
         // v10：用混合时钟而不是系统时间——「多久以前」这个概念也得跟写库时用的是同一把尺子，
         // 否则手机时间往回跳过之后，一批刚删的东西会被当成过期数据立刻清掉
-        val before = clock.now() - keepDays * 24 * 60 * 60 * 1000
+        val before = clock.now() - TOMBSTONE_KEEP_DAYS * DAY_MS
         val deleted = tripDao.purgeDeletedBefore(before)
+        // 分段/支出的墓碑（deleted_rows）也要一起留够 60 天：
+        // 删段比删趟更隐蔽，对面要是没收到，这段账会自己长回来
         tripDao.purgeTombstonesBefore(before)
         return deleted
     }
 
     companion object {
-        /** 「最近删除」保留天数，界面上那句提示也引用这个值 */
+        /** 界面「最近删除」列多久：30 天。超过就不再显示，但库里还留着（见 [TOMBSTONE_KEEP_DAYS]） */
         const val TRASH_KEEP_DAYS = 30L
+
+        /** 删除标记（趟的 `deletedAt`、`deleted_rows` 里的行）真留多久：60 天，必须比 [TRASH_KEEP_DAYS] 长 */
+        const val TOMBSTONE_KEEP_DAYS = 60L
+
+        private const val DAY_MS = 24L * 60 * 60 * 1000
     }
 
     /**
@@ -380,3 +408,12 @@ class TripRepository @Inject constructor(
         }
     }
 }
+
+/**
+ * 这一趟还该不该出现在「最近删除」里。
+ *
+ * 单独抽成函数是为了能直接测边界：正好卡在 30 天那一毫秒上的行留不留。
+ * 留（`>=`）——满 30 天那一天仍然找得到。多留一会儿不会有人抱怨，少留一天才会。
+ */
+internal fun isVisibleInTrash(deletedAt: Long?, since: Long): Boolean =
+    deletedAt != null && deletedAt >= since

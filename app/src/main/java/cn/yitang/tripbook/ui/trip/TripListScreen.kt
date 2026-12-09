@@ -494,7 +494,9 @@ private fun TrashSheet(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "删掉满 ${TripRepository.TRASH_KEEP_DAYS} 天的会自动清掉",
+                // 只提「列多久」，不提库里真留多久：那是同步的内部细节（见 TOMBSTONE_KEEP_DAYS），
+                // 对父亲来说「这里只显示 30 天内删的」已经说清了全部他能感知到的事
+                text = "这里只列最近 ${TripRepository.TRASH_KEEP_DAYS} 天删的",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp)
