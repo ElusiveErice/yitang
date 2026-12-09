@@ -88,10 +88,21 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { store.setAutoSync(enabled) }
     }
 
-    fun saveCloud(config: CloudConfig, deviceName: String) {
+    fun saveCloud(config: CloudConfig) {
         viewModelScope.launch {
             cloudStore.saveConfig(config)
-            cloudStore.setDeviceName(deviceName)
+        }
+    }
+
+    /**
+     * 只改这台手机的名字。
+     *
+     * 和 [saveCloud] 分开：名字是本机的一句称呼，改它不该顺带把云盘配置重写一遍，
+     * 更不该要求用户先去把四个字段填对。
+     */
+    fun setDeviceName(name: String) {
+        viewModelScope.launch {
+            cloudStore.setDeviceName(name)
         }
     }
 

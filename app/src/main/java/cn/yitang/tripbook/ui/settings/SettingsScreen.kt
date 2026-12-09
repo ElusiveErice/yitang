@@ -83,6 +83,7 @@ fun SettingsScreen(
     val darkChecked = state.darkMode ?: isSystemInDarkTheme()
 
     var editing by remember { mutableStateOf(false) }
+    var editingName by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -104,10 +105,19 @@ fun SettingsScreen(
                 .padding(padding)
                 .padding(horizontal = 16.dp)
                 // 大字模式下内容会变高，加个滚动免得最后一组被底栏挡住
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                // 滚到底时最后一张卡片别贴着底栏：padding 放在 verticalScroll 之后，
+                // 才算在「内容」里，滚动到底也能看见这一截空白
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            GroupTitle("外观")
+            /*
+             * 「本机」= 只影响这台手机、换了手机就该重新设一遍的东西。
+             * 「云同步」= 两台手机共用一份账、和坚果云有关的东西。
+             * 手机名字放这一组：它只是界面上的称呼，快照里带的是设备 UUID，
+             * 改名字不影响同步、也不影响任何一条账。
+             */
+            GroupTitle("本机")
             SettingCard {
                 SwitchRow(
                     title = "夜间模式",
@@ -119,6 +129,12 @@ fun SettingsScreen(
                     title = "大字模式",
                     checked = state.largeText,
                     onCheckedChange = viewModel::setLargeText
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                ValueActionRow(
+                    title = "这台手机叫什么",
+                    value = cloud.deviceName.ifBlank { "未命名" },
+                    onClick = { editingName = true }
                 )
             }
 
@@ -160,9 +176,20 @@ fun SettingsScreen(
         CloudConfigDialog(
             initial = cloud,
             onDismiss = { editing = false },
-            onSave = { config, deviceName ->
-                viewModel.saveCloud(config, deviceName)
+            onSave = { config ->
+                viewModel.saveCloud(config)
                 editing = false
+            }
+        )
+    }
+
+    if (editingName) {
+        DeviceNameDialog(
+            initial = cloud.deviceName,
+            onDismiss = { editingName = false },
+            onSave = { name ->
+                viewModel.setDeviceName(name)
+                editingName = false
             }
         )
     }
@@ -219,8 +246,6 @@ private fun CloudCard(
         InfoRow(title = "账号", value = cloud.config.user)
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         InfoRow(title = "云端目录", value = cloud.config.dir)
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        InfoRow(title = "这台手机", value = cloud.deviceName.ifBlank { "未命名" })
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         InfoRow(
             title = "上次同步",
@@ -291,13 +316,12 @@ private fun CloudCard(
 private fun CloudConfigDialog(
     initial: CloudSettings,
     onDismiss: () -> Unit,
-    onSave: (CloudConfig, String) -> Unit
+    onSave: (CloudConfig) -> Unit
 ) {
     var url by remember { mutableStateOf(initial.config.baseUrl) }
     var user by remember { mutableStateOf(initial.config.user) }
     var password by remember { mutableStateOf(initial.config.password) }
     var dir by remember { mutableStateOf(initial.config.dir) }
-    var deviceName by remember { mutableStateOf(initial.deviceName) }
     var passwordVisible by remember { mutableStateOf(false) }
 
     val canSave = user.isNotBlank() && password.isNotBlank()
@@ -354,14 +378,6 @@ private fun CloudConfigDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = deviceName,
-                    onValueChange = { deviceName = it },
-                    label = { Text("这台手机叫什么") },
-                    placeholder = { Text("爸的手机 / 妈的手机") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
                 Text(
                     text = "应用密码在坚果云网页端「安全选项 → 第三方应用管理」里生成，登录密码填了会报 401。",
                     style = MaterialTheme.typography.bodySmall,
@@ -380,10 +396,58 @@ private fun CloudConfigDialog(
                             user = user.trim(),
                             password = password.trim(),
                             dir = dir.trim().ifBlank { "账本" }
-                        ),
-                        deviceName
+                        )
                     )
                 }
+            ) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+/**
+ * 改这台手机的名字。
+ *
+ * 【为什么单独一个弹框，而不是塞进云盘信息里】
+ * 名字和坚果云没有关系：它是本机的一句称呼，快照里带的是设备 UUID，
+ * 改名字不影响同步，也不会碰任何一条账。混在「云盘信息」里只会让人以为
+ * 它跟账号一样是必须填的配置。
+ */
+@Composable
+private fun DeviceNameDialog(
+    initial: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var name by remember { mutableStateOf(initial) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("这台手机叫什么") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("名字") },
+                    placeholder = { Text("爸的手机 / 妈的手机") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "只存在这台手机上，不参与同步。留空就用自动生成的名字；卸载重装后会回到自动生成的名字，到时再填一次就行。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            // 空名也允许保存：存空就回到按手机标识派生的自动名字，
+            // 这是唯一能把「改过的名字」改回去的路，否则用户只能卸载重装
+            TextButton(
+                onClick = { onSave(name.trim()) }
             ) { Text("保存") }
         },
         dismissButton = {
@@ -490,6 +554,31 @@ private fun ActionRow(
                 )
             }
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** 「左边是名字、右边是当前值」的可点行：值要看得见，但改它得点进去 */
+@Composable
+private fun ValueActionRow(title: String, value: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = title, style = MaterialTheme.typography.bodyLarge)
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
